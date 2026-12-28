@@ -47,7 +47,7 @@ The route file declares allowed methods, paths and public exceptions. A small se
 ]
 ```
 
-Support exact paths and single-segment `{id}` placeholders. Register HEAD alongside GET. Default each listed route to protected. Permit public exceptions only for exact health routes and the development root greeting. Match using one normalized route decision throughout the filter chain. Return 404 on unknown paths and 405 with `Allow` for unsupported methods. Disallow production demo routes. Sidecar 1.1.0 enables protected routes in production only with an explicit `"production":true` flag. The notification POST is the only business route that opts in.
+Support exact paths and single-segment `{id}` placeholders. Register HEAD alongside GET. Default each listed route to protected. Permit public exceptions only for exact health routes and the development root greeting. Match using one normalized route decision throughout the filter chain. Return 404 on unknown paths and 405 with `Allow` for unsupported methods. Disallow production demo routes. Sidecar 1.1.0 enables protected routes in production only with an explicit `"production":true` flag. The notification POST and the four Stage 08 inbox routes opt in.
 
 ## Token contract
 

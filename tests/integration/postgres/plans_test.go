@@ -20,8 +20,13 @@ func plans(t *testing.T, owner, app *pgx.Conn) {
 	sql(t, owner, string(data))
 	t.Logf("load and analyze: %v", time.Since(start))
 	for _, tc := range []struct{ index, query string }{
-		{"idx_notifications_recipient_created", `SELECT id,subject FROM notification.notifications
-            WHERE recipient_id='hot' ORDER BY created_at DESC,id DESC LIMIT 21`},
+		{"idx_notifications_recipient_created", `SELECT id::text AS item_id,type,subject,body,metadata,created_at,read_at
+            FROM notification.notifications WHERE recipient_id='hot' AND created_at<=now()
+            ORDER BY created_at DESC,id DESC LIMIT 21`},
+		{"idx_notifications_recipient_unread", `SELECT id::text AS item_id,type,subject,body,metadata,created_at,read_at
+            FROM notification.notifications WHERE recipient_id='hot' AND read_at IS NULL AND created_at<=now()
+            AND (created_at,id)<(now()-interval '1 hour',md5('item-3600')::uuid)
+            ORDER BY created_at DESC,id DESC LIMIT 21`},
 		{"idx_notifications_recipient_unread", `SELECT count(*) FROM notification.notifications
             WHERE recipient_id='hot' AND read_at IS NULL`},
 		{"idx_notifications_recipient_unread", `UPDATE notification.notifications SET read_at=now()

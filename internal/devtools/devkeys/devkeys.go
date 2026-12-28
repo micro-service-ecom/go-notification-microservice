@@ -121,7 +121,22 @@ func Generate(dir string, names []string) error {
 			}
 		}
 	}
-	return Mailbox(dir)
+	if err := Mailbox(dir); err != nil {
+		return err
+	}
+	return Cursor(dir)
+}
+
+// Cursor adds an independent signing key without replacing existing credentials.
+func Cursor(dir string) error {
+	raw := make([]byte, 32)
+	rand.Read(raw)
+	f, err := os.OpenFile(filepath.Join(dir, "inbox.key"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(raw)
+	return errors.Join(err, f.Close())
 }
 
 // Mailbox adds a standalone development key without rotating TLS or JWT keys.

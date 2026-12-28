@@ -28,6 +28,7 @@ type Receipt struct {
 
 type Repository interface {
 	ReserveOrLoad(context.Context, Request, Receipt) (Receipt, error)
+	LookupReceipt(context.Context, Request) (Receipt, bool, error)
 }
 
 type Acceptor struct{ Store Repository }
@@ -57,7 +58,17 @@ func (a Acceptor) Accept(ctx context.Context, req Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	stored, err := a.Store.ReserveOrLoad(ctx, req, Receipt{Version: 1, Fingerprint: digest})
+	var stored Receipt
+	if invalid := req.Notification.ValidateLink(); invalid != nil {
+		// Older receipts may predate the allowlist. Never reserve a new key here.
+		var found bool
+		stored, found, err = a.Store.LookupReceipt(ctx, req)
+		if err == nil && !found {
+			return "", invalid
+		}
+	} else {
+		stored, err = a.Store.ReserveOrLoad(ctx, req, Receipt{Version: 1, Fingerprint: digest})
+	}
 	if err != nil {
 		return "", err
 	}

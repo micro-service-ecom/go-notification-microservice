@@ -31,7 +31,7 @@ func Env(extra ...string) []string {
 func Clean() {
 	for _, pair := range os.Environ() {
 		k, _, _ := strings.Cut(pair, "=")
-		for _, prefix := range []string{"PG", "DATABASE_", "MIGRATION_", "DB_", "POSTGRES_", "RABBITMQ_", "AMQP_", "PMF_", "NOTIFICATION_", "MAILBOX_", "FAKE_PROVIDERS", "QUEUE_", "PUBLISH_", "WORKER_", "DELIVERY_", "PUSH_TIMEOUT", "EMAIL_TIMEOUT", "APP_ENV", "COMPOSE_", "DOCKER_"} {
+		for _, prefix := range []string{"PG", "DATABASE_", "MIGRATION_", "DB_", "POSTGRES_", "RABBITMQ_", "AMQP_", "PMF_", "NOTIFICATION_", "MAILBOX_", "INBOX_", "FAKE_PROVIDERS", "QUEUE_", "PUBLISH_", "WORKER_", "DELIVERY_", "PUSH_TIMEOUT", "EMAIL_TIMEOUT", "APP_ENV", "COMPOSE_", "DOCKER_"} {
 			if strings.HasPrefix(strings.ToUpper(k), prefix) {
 				os.Unsetenv(k)
 				break

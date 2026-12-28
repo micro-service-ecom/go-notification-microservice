@@ -21,6 +21,10 @@ type fakeStore struct {
 	err    error
 }
 
+func (s *fakeStore) LookupReceipt(context.Context, application.Request) (application.Receipt, bool, error) {
+	return application.Receipt{}, false, s.err
+}
+
 func (s *fakeStore) ReserveOrLoad(_ context.Context, r application.Request, c application.Receipt) (application.Receipt, error) {
 	s.calls++
 	s.source = r.Source
@@ -41,6 +45,7 @@ func TestCreate(t *testing.T) {
 		{"duplicate", extra(`"b\u006fdy":"changed"`), 400}, {"duplicate nested", extra(`"metadata":{"key":"one","key":"two"}`), 400},
 		{"invalid utf8", replace("title", "\xff"), 400}, {"trailing", valid + "{}", 400}, {"malformed", "{", 400}, {"array", "[]", 400},
 		{"metadata null", extra(`"metadata":null`), 422}, {"metadata null value", extra(`"metadata":{"x":null}`), 422}, {"metadata number", extra(`"metadata":{"x":1}`), 422},
+		{"unapproved metadata", extra(`"metadata":{"objective_id":"1"}`), 422},
 		{"missing channels", replace(`,"channels":[]`, ""), 422}, {"null channels", replace("[]", "null"), 422}, {"repeated channel", replace("[]", `["push","push"]`), 422},
 		{"unknown channel", replace("[]", `["sms"]`), 422}, {"missing destination", replace("[]", `["email"]`), 422}, {"unexpected email", extra(`"email":"secret@example.com"`), 422}, {"explicit null", extra(`"email":null`), 422},
 		{"blank", replace("001", " "), 422}, {"header injection", replace("title", `title\nother`), 422}, {"null byte", replace("title", `title\u0000`), 422},
@@ -49,7 +54,7 @@ func TestCreate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeStore{}
-			router := httpapi.NewRouter(config.Config{HTTP: config.DefaultHTTP(), AllowedSenders: []string{"okr-service"}}, health.Checks{}, application.Acceptor{Store: store})
+			router := httpapi.NewRouter(config.Config{HTTP: config.DefaultHTTP(), AllowedSenders: []string{"okr-service"}}, health.Checks{}, application.Acceptor{Store: store}, application.Inbox{})
 			req := httptest.NewRequest("POST", "/api/v1/notifications", strings.NewReader(tc.payload))
 			req.ContentLength = -1
 			setPrincipal(req, "service")
@@ -172,7 +177,7 @@ func TestCreateErrorResponse(t *testing.T) {
 			case "storage error":
 				store.err = errors.New("secret storage failure")
 			}
-			router := httpapi.NewRouter(cfg, health.Checks{}, application.Acceptor{Store: store})
+			router := httpapi.NewRouter(cfg, health.Checks{}, application.Acceptor{Store: store}, application.Inbox{})
 			res := httptest.NewRecorder()
 			router.ServeHTTP(res, req)
 			want := map[string]any{"code": tc.code, "message": tc.message, "request_id": "validation-test"}

@@ -9,8 +9,12 @@ Startup constructs the readiness service with PostgreSQL and RabbitMQ probes. HT
 3. [HTTP authentication](../internal/transport/http/auth.go) reads the verified principal and calls [application authorization](../internal/notification/application/authorization.go). The application uses plain Go values.
 4. The handler writes the result. [Readiness](../internal/health/service.go) runs injected probes under one deadline.
 
-The [create handler](../internal/transport/http/create.go) passes a validated command to [Accept](../internal/notification/application/accept.go). The [PostgreSQL adapter](../internal/postgres/accept.go) reserves or loads a receipt, commits new work and stores only encrypted email destinations. Development inbox reads remain simulated. The application defines the operation, PostgreSQL owns its transaction, and bootstrap supplies the concrete adapter. See [Stage 05](implementation/stages/05-acceptance.md).
+The [create handler](../internal/transport/http/create.go) passes a validated command to [Accept](../internal/notification/application/accept.go). The [PostgreSQL adapter](../internal/postgres/accept.go) reserves or loads a receipt, commits new work and stores only encrypted email destinations. The application defines the operation, PostgreSQL owns its transaction, and bootstrap supplies the concrete adapter. See [Stage 05](implementation/stages/05-acceptance.md).
 
+
+## Inbox
+
+The [inbox service](../internal/notification/application/inbox.go) binds pagination to the verified user, filter and database cutoff. The [database adapter](../internal/postgres/inbox.go) scopes every operation by recipient and uses the primary database. No queue or provider call is required. [Metadata rules](../internal/notification/domain/metadata.go) restrict new requests and filter historical records. Existing receipts remain replayable using the original fingerprint.
 
 ## Background jobs
 

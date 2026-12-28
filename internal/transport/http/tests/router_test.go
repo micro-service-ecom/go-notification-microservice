@@ -34,10 +34,10 @@ func TestRoutes(t *testing.T) {
 			{"POST", "/health/live", 405, 405, ""},
 			{"PUT", "/api/v1/notifications", 405, 405, ""},
 			{"POST", "/api/v1/notifications", 401, 401, ""},
-			{"GET", "/api/v1/notifications", 405, 401, ""},
-			{"GET", "/api/v1/notifications/unread-count", 404, 401, ""},
-			{"PATCH", "/api/v1/notifications/1/read", 404, 401, ""},
-			{"PATCH", "/api/v1/notifications/read-all", 404, 401, ""},
+			{"GET", "/api/v1/notifications", 401, 401, ""},
+			{"GET", "/api/v1/notifications/unread-count", 401, 401, ""},
+			{"PATCH", "/api/v1/notifications/1/read", 401, 401, ""},
+			{"PATCH", "/api/v1/notifications/read-all", 401, 401, ""},
 		} {
 			t.Run(fmt.Sprintf("development_%t_%s_%s", dev, tc.method, strings.ReplaceAll(strings.Trim(tc.path, "/"), "/", "_")), func(t *testing.T) {
 				w := httptest.NewRecorder()
@@ -94,10 +94,6 @@ func TestNotificationAccess(t *testing.T) {
 		{"service cannot patch all", "PATCH", inbox + "/read-all", "service", 403},
 		{"user cannot send", "POST", inbox, "user", 403},
 		{"missing content type", "POST", inbox, "service", 415},
-		{"list", "GET", inbox, "user", 200},
-		{"count", "GET", inbox + "/unread-count", "user", 200},
-		{"read", "PATCH", inbox + "/123/read", "user", 200},
-		{"read all", "PATCH", inbox + "/read-all", "user", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)
@@ -118,28 +114,6 @@ func TestNotificationAccess(t *testing.T) {
 			}
 			res := httptest.NewRecorder()
 			router.ServeHTTP(res, req)
-			if tc.want < 300 {
-				expected := map[string]string{"list": "Demo: notification inbox", "count": "0", "read": "Demo: notification marked as read", "read all": "Demo: all notifications marked as read"}
-				if res.Body.String() != expected[tc.name] || res.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
-					t.Error("wrong demo response")
-				}
-				if tc.method != "GET" {
-					for _, b := range []struct {
-						body string
-						want int
-					}{{`{"source_service":"other"}`, 400}, {`{"caller_id":"other"}`, 400}, {`{"recipient_id":"user-123"}`, tc.want}, {"{}", tc.want}, {"{", 400}, {"{} {}", 400}, {strings.Repeat(" ", 65534) + "{}", tc.want}, {strings.Repeat("a", 65537), 413}} {
-						payload := httptest.NewRequest(tc.method, tc.path, strings.NewReader(b.body))
-						payload.Header = req.Header.Clone()
-						payload.TLS = req.TLS
-						payload.ContentLength = -1
-						w := httptest.NewRecorder()
-						router.ServeHTTP(w, payload)
-						if w.Code != b.want {
-							t.Errorf("size %d got %d want %d", len(b.body), w.Code, b.want)
-						}
-					}
-				}
-			}
 			if res.Code != tc.want {
 				t.Fatalf("got HTTP %d, want %d", res.Code, tc.want)
 			}
@@ -161,7 +135,7 @@ func (b waitingBody) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-func TestSaturatedDemo(t *testing.T) {
+func TestSaturatedRequests(t *testing.T) {
 	cfg := config.Config{Development: true, HTTP: config.DefaultHTTP(), AllowedSenders: []string{"okr-service"}}
 	cfg.HTTP.MaxInFlight = 1
 	router := newTestRouter(cfg)

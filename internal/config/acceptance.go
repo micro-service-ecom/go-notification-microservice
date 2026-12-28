@@ -7,9 +7,10 @@ import (
 )
 
 type Acceptance struct {
-	Database Database
-	KeyFile  string
-	Budget   int64
+	Database      Database
+	KeyFile       string
+	CursorKeyFile string
+	Budget        int64
 }
 
 func LoadAcceptance(development bool) (Acceptance, error) {
@@ -26,8 +27,18 @@ func LoadAcceptance(development bool) (Acceptance, error) {
 		return Acceptance{}, errors.New("set a positive NOTIFICATION_STORAGE_BYTES")
 	}
 	path := "/etc/pmf/mailbox.json"
+	cursor := "/etc/pmf/inbox.key"
 	if development {
 		path = ".devkeys/mailbox.json"
+		cursor = ".devkeys/inbox.key"
 	}
-	return Acceptance{Database: db, KeyFile: setting("MAILBOX_KEYS_FILE", path), Budget: budget}, nil
+	return Acceptance{Database: db, KeyFile: setting("MAILBOX_KEYS_FILE", path), CursorKeyFile: setting("INBOX_CURSOR_KEY_FILE", cursor), Budget: budget}, nil
+}
+
+func (a Acceptance) LoadCursorKey() ([]byte, error) {
+	key, err := os.ReadFile(a.CursorKeyFile)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("INBOX_CURSOR_KEY_FILE must contain 32 raw bytes")
+	}
+	return key, nil
 }

@@ -1,6 +1,6 @@
 # Notification service implementation plan
 
-Start with [Stage 01](stages/01-project-structure.md). Each guide covers one reviewable change. The [local demo](../../README.md) runs the Go API behind the shared Envoy image. Stage 02 has a tested PostgreSQL schema and migration command. Stage 04 verifies callers and enforces permissions. Stage 05 persists notifications and returns replayable receipts. Stages 06 and 07 publish durable jobs and run development workers with simulated providers.
+Start with [Stage 01](stages/01-project-structure.md). Each guide covers one reviewable change. The [local demo](../../README.md) runs the Go API behind the shared Envoy image. Stage 02 has a tested PostgreSQL schema and migration command. Stage 04 verifies callers and enforces permissions. Stage 05 persists notifications and returns replayable receipts. Stages 06 and 07 publish durable jobs and run development workers with simulated providers. Stage 08 serves a persistent inbox with owner-scoped reads and updates.
 
 ## Roadmap
 
@@ -77,7 +77,7 @@ A future gRPC adapter can invoke the same application operations. The gateway an
 | Old unpublished events | Check broker availability, returns and confirm latency. Tune batch size or run another publisher with independent leases. | Pending age falls and duplicate publication stays bounded. |
 | Old queued jobs | Increase bounded consumer concurrency gradually, using the same queue. | Provider limits, database waits and API latency stay within agreed budgets. |
 | One slow provider affects both channels | Apply provider deadlines and schedule delayed retries. Measure channel-specific queue age. | Consider separate queues only if measured contention prevents meeting the delivery target. |
-| Inbox reads slow down | Inspect indexed queries against realistic recipient sizes and clean up expired data in batches. | Page and count latency improve without starving writes. |
+| Inbox reads slow down | Inspect indexed queries against realistic recipient sizes and plan storage for indefinite inbox retention. | Page and count latency improve without starving writes. |
 
 Each API replica pairs one Go application process with one Envoy sidecar. Surviving host failures needs redundant deployments and tested database and broker recovery. [Stage 13](stages/13-release.md) defines how to measure that capability.
 
@@ -87,7 +87,7 @@ Each API replica pairs one Go application process with one Envoy sidecar. Surviv
 2. When implementation is requested, deliver just that stage with its tests. Capture the test outputs, performance observations and unresolved risks in the change review.
 3. Mark a stage complete only when its acceptance checks pass. Update the affected contracts and tests whenever a later stage changes an earlier decision.
 
-**Decisions still open** include production JWT keys and identity mapping, retention windows, expected peak traffic, provider credentials, SMTP duplicate tolerance and recovery targets. Each guide identifies when those decisions matter. Numeric limits in these guides are proposals for testing unless already agreed.
+**Decisions still open** include production JWT keys and identity mapping, operational record retention, expected peak traffic, provider credentials, SMTP duplicate tolerance and recovery targets. Each guide identifies when those decisions matter. Numeric limits in these guides are proposals for testing unless already agreed.
 
 
 Stage reviews follow the [development rules](../../AGENTS.md) and include updated [test results](../../test.md).

@@ -35,16 +35,16 @@ func (l lostCommit) ReserveOrLoad(ctx context.Context, r application.Request, c 
 	return application.Receipt{}, context.DeadlineExceeded
 }
 
-func TestStage05(t *testing.T) {
+func acceptanceFixture(t *testing.T) (*cluster, config.Database, *postgres.Pool, *mailbox.Keys) {
+	t.Helper()
 	c := start(t)
 	c.bootstrap(t, "postgres")
-	admin := c.connect(t, "postgres", "postgres")
 	cfg := config.Database{URL: c.url("notification_runtime", "postgres"), MaxConns: 4, OperationTimeout: 5 * time.Second}
 	pool, err := postgres.NewPool(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	dir := t.TempDir()
 	if err := devkeys.Mailbox(dir); err != nil {
 		t.Fatal(err)
@@ -53,6 +53,12 @@ func TestStage05(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return c, cfg, pool, keys
+}
+
+func TestStage05(t *testing.T) {
+	c, cfg, pool, keys := acceptanceFixture(t)
+	admin := c.connect(t, "postgres", "postgres")
 	store := postgres.NewAcceptance(pool, keys, 1<<30)
 	if store.Ready(t.Context()) {
 		t.Fatal("ready before migration")
@@ -62,7 +68,7 @@ func TestStage05(t *testing.T) {
 		t.Fatal("not ready after migration")
 	}
 	service := application.Acceptor{Store: store}
-	router := httpapi.NewRouter(config.Config{HTTP: config.DefaultHTTP(), AllowedSenders: []string{"okr"}}, health.Checks{Postgres: store.Ready, RabbitMQ: func(context.Context) bool { return false }}, service)
+	router := httpapi.NewRouter(config.Config{HTTP: config.DefaultHTTP(), AllowedSenders: []string{"okr"}}, health.Checks{Postgres: store.Ready, RabbitMQ: func(context.Context) bool { return false }}, service, application.Inbox{})
 	type response struct {
 		status int
 		id     string
@@ -85,7 +91,7 @@ func TestStage05(t *testing.T) {
 		json.Unmarshal(w.Body.Bytes(), &receipt)
 		return response{w.Code, receipt.ID}
 	}
-	const both = `{"recipient_id":"001","type":"okr.test","subject":"title","body":"hello","channels":["email","push"],"email":"test@example.org","metadata":{"a":"1","b":"2"}}`
+	const both = `{"recipient_id":"001","type":"comment.added","subject":"title","body":"hello","channels":["email","push"],"email":"test@example.org","metadata":{"objective_id":"1","comment_id":"2"}}`
 	t.Run("concurrent HTTP retries", func(t *testing.T) {
 		start := make(chan struct{})
 		results := make(chan response, 100)
@@ -115,7 +121,7 @@ func TestStage05(t *testing.T) {
 				t.Fatal("retry failed")
 			}
 		}
-		reordered := strings.NewReplacer(`"email","push"`, `"push","email"`, `"a":"1","b":"2"`, `"b":"2","a":"1"`).Replace(both)
+		reordered := strings.NewReplacer(`"email","push"`, `"push","email"`, `"objective_id":"1","comment_id":"2"`, `"comment_id":"2","objective_id":"1"`).Replace(both)
 		if post("race", reordered) != (response{202, id}) {
 			t.Fatal("reordered replay")
 		}

@@ -53,6 +53,10 @@ The fixture creates two notifications, push and email deliveries, delivery attem
 | Panic | Panic inside a transaction callback. | The original panic reaches the caller and the connection remains usable. |
 | Cancellation | Cancel after inserting another quarantine row. | The caller receives cancellation, neither test row persists and a later transaction succeeds. |
 
+## [inbox_test.go](inbox_test.go) · TestStage08Inbox
+
+Use the isolated acceptance fixture with a fresh database. Verify exact recipient matching, the same 404 for missing and foreign IDs, legacy metadata filtering, cursor ordering with equal timestamps, new arrivals during pagination and the first read time under concurrent updates. Force a statement failure to check rollback. Verify read-all retries leave newer rows alone and that the inbox works while deliveries remain pending. Close the pool to check 503 responses.
+
 ## [plans_test.go](plans_test.go) · TestStage02/plans
 
 After loading and analyzing [the fixture](fixtures/load.sql), the suite runs each query with `EXPLAIN (ANALYZE, BUFFERS)`. The execution plan must contain the corresponding index.
@@ -60,6 +64,7 @@ After loading and analyzing [the fixture](fixtures/load.sql), the suite runs eac
 | Query | Expected index |
 | --- | --- |
 | Fetch the newest 21 inbox entries for one recipient | `idx_notifications_recipient_created` |
+| Fetch the next 21 unread items after a timestamp and UUID | `idx_notifications_recipient_unread` |
 | Count unread items for one recipient | `idx_notifications_recipient_unread` |
 | Mark unread items through the cutoff as read | `idx_notifications_recipient_unread` |
 | Claim up to 25 available pending events | `idx_outbox_pending` |

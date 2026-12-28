@@ -10,6 +10,10 @@ import (
 
 type singleReceipt struct{ stored Receipt }
 
+func (s *singleReceipt) LookupReceipt(context.Context, Request) (Receipt, bool, error) {
+	return s.stored, s.stored.ID != "", nil
+}
+
 func (s *singleReceipt) ReserveOrLoad(_ context.Context, _ Request, c Receipt) (Receipt, error) {
 	if s.stored.ID == "" {
 		c.ID = "original"

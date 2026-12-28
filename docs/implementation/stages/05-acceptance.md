@@ -50,7 +50,7 @@ Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000
 | `subject`, `body` | Required nonblank plain text. Up to 200 and 8,000 characters respectively. Reject CR/LF in the subject. Allow multiline bodies. |
 | `channels` | Required array of distinct values from `push` and `email`. Reject missing, null or unknown channels. |
 | `email` | Require one bare mailbox of at most 254 bytes exactly when email is requested. Reject lists, display names and CR/LF. Otherwise omit the field. |
-| `metadata` | Optional object, default `{}`. Up to 16 string pairs. Nonblank keys up to 64 characters and values up to 512 characters. Treat metadata as recipient-visible. |
+| `metadata` | Optional object, default `{}`. Up to 16 string pairs. Nonblank keys up to 64 characters and values up to 512 characters. Senders must omit sensitive data. [Stage 08](08-inbox.md#metadata-approval) adds per-type key approval for new notifications and filters inbox responses. |
 
 Count characters in Unicode code points. Reject explicit nulls. Check provider-specific limits before enabling live delivery. Templates, arbitrary senders and bulk requests are outside this stage.
 
@@ -96,7 +96,7 @@ Implement `internal/postgres/accept.go` with the existing [Pool.WithTx](../../..
 
 ### 05E · Wire the API and readiness
 
-In `internal/bootstrap/application.go`, load runtime database settings, open one bounded pool, inject the repository and use case, then close the pool after HTTP shutdown. In `internal/transport/http/router.go`, replace the demo POST in both modes. Keep the greeting and demo inbox routes development-only.
+In `internal/bootstrap/application.go`, load runtime database settings, open one bounded pool, inject the repository and use case, then close the pool after HTTP shutdown. In `internal/transport/http/router.go`, replace the demo POST in both modes. Keep the greeting development-only. Stage 08 enables the persistent inbox in both modes.
 
 Update `handlers.go` and the readiness service. Require a writable, compatible database and capacity for new work. Report RabbitMQ health separately. An unavailable broker alone must allow 202 while backlog capacity remains. Keep liveness independent of dependencies.
 

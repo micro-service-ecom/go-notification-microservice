@@ -18,10 +18,10 @@ func (r *Router) Drain() { r.draining.Store(true) }
 
 // NewRouterWithChecks lets callers supply independent dependency probes.
 func NewRouterWithChecks(cfg config.Config, checks health.Checks) *Router {
-	return NewRouter(cfg, checks, application.Acceptor{})
+	return NewRouter(cfg, checks, application.Acceptor{}, application.Inbox{})
 }
 
-func NewRouter(cfg config.Config, checks health.Checks, service acceptor) *Router {
+func NewRouter(cfg config.Config, checks health.Checks, service acceptor, reader application.Inbox) *Router {
 	router := &Router{}
 	mux := http.NewServeMux()
 	// Explicit fallbacks keep routing errors in the same JSON format as handler errors.
@@ -48,15 +48,23 @@ func NewRouter(cfg config.Config, checks health.Checks, service acceptor) *Route
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"message":"Hello, world!"}`)
 		})
-		demo := func(method, path, permission string, status int, body string) {
-			handler := validateBody(Deadline(cfg.HTTP.RequestTimeout, text(status, body)))
-			register(method, inbox+path, Guard(slots, int64(cfg.HTTP.MaxBodyBytes), requirePrincipal(cfg.AllowedSenders, permission, handler)))
-		}
-		demo("GET", "", application.Read, 200, "Demo: notification inbox")
-		demo("GET", "/unread-count", application.Read, 200, "0")
-		demo("PATCH", "/{id}/read", application.Update, 200, "Demo: notification marked as read")
-		demo("PATCH", "/read-all", application.Update, 200, "Demo: all notifications marked as read")
 	}
+	route := func(method, path, permission string, handler http.HandlerFunc) {
+		protected := Guard(slots, int64(cfg.HTTP.MaxBodyBytes), requirePrincipal(cfg.AllowedSenders, permission, Deadline(cfg.HTTP.RequestTimeout, handler)))
+		register(method, inbox+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if router.draining.Load() {
+				fail(w, 503)
+				return
+			}
+			protected(w, r)
+		})
+	}
+	api := inboxAPI{reader}
+	route("GET", "", application.Read, api.list)
+	route("GET", "/unread-count", application.Read, api.count)
+	route("PATCH", "/{id}/read", application.Update, api.read)
+	route("PATCH", "/read-all", application.Update, api.readAll)
 	for path, allow := range methods {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Allow", allow)

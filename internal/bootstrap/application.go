@@ -26,6 +26,10 @@ func Run(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	cursorKey, err := settings.LoadCursorKey()
+	if err != nil {
+		return err
+	}
 	pool, err := postgres.NewPool(settings.Database)
 	if err != nil {
 		return err
@@ -60,5 +64,6 @@ func Run(ctx context.Context, cfg config.Config) error {
 			wg.Go(func() { worker.Consume(run, jobs, d) })
 		}
 	}
-	return httpapi.Run(run, cfg, httpapi.NewRouter(cfg, checks, application.Acceptor{Store: store}))
+	inbox := application.Inbox{Store: pool, CursorKey: cursorKey}
+	return httpapi.Run(run, cfg, httpapi.NewRouter(cfg, checks, application.Acceptor{Store: store}, inbox))
 }

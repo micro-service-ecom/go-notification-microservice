@@ -2,7 +2,7 @@
 
 [All stages](../README.md) · [Previous](03-http-configuration.md) · [Sidecar specification](04a-envoy-sidecar.md) · [Next](05-acceptance.md)
 
-**Status — implemented for local development.** Envoy authenticates JWTs. Go authorizes the verified principal. The [setup guide](../../../README.md) runs both containers and the development tools. Notification routes return static responses.
+**Status — implemented for local development.** Envoy authenticates JWTs. Go authorizes the verified principal. The [setup guide](../../../README.md) runs both containers and the development tools. Stages 05 and 08 replace the original static responses with durable notification operations.
 
 **Goal** — Run the Notification Service as the first consumer of a reusable Envoy image. [Stage 04A](04a-envoy-sidecar.md) also verifies the same image with a Python consumer. No live Auth Service, API Gateway or second business service is needed.
 
@@ -44,7 +44,7 @@ Construct `Principal{Kind, ID, Scopes}`, attach it using a private context key a
 | GET collection and `/unread-count` | User | `notifications:read` | Own inbox |
 | PATCH `/{id}/read` and `/read-all` | User | `notifications:update` | Own inbox |
 
-Reject body fields that override the caller, including `source_service` and `caller_id`. Ignore identity overrides in query parameters and other headers. Keep `recipient_id` valid as the intended recipient on creation.
+Reject body fields that override the caller, including `source_service` and `caller_id`. Ignore untrusted identity headers. On creation, ignore query identity overrides and keep `recipient_id` valid as the intended recipient in the body. [Stage 08](08-inbox.md) rejects identity overrides in inbox queries with HTTP 400.
 
 - [Stage 05](05-acceptance.md) stores the verified service ID as `source_service`. Retries with refreshed tokens keep the same sender and `Idempotency-Key`.
 - [Stage 08](08-inbox.md) filters every read and update by verified user ID. Another user's item and a missing item both return 404.
@@ -52,7 +52,7 @@ Reject body fields that override the caller, including `source_service` and `cal
 
 ## 4. Migrate and verify
 
-Update `.env.example`, the root README and component test guides in the implementation change. Replace the legacy secret and gateway issuer settings. Reject all HS256 tokens at cutover and generate fresh fixtures. The demo still returns static responses and performs no notification writes.
+Update `.env.example`, the root README and component test guides in the implementation change. Replace the legacy secret and gateway issuer settings. Reject all HS256 tokens at cutover and generate fresh fixtures. For the current API, follow the [inbox contract](08-inbox.md#http-contract).
 
 After configuring the local dependency passwords and making the sidecar image available, run the following commands in PowerShell. Generate keys only on the first run.
 

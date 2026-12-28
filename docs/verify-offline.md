@@ -1,4 +1,4 @@
-# Verify Stage 05 offline
+# Verify creation and inbox access offline
 
 Use PowerShell in the `notification-service` directory with Docker Desktop running Linux containers. Use an isolated development database. A successful POST writes an inbox entry and receipt.
 
@@ -70,7 +70,10 @@ Test-NotificationRequest POST $api $sender 202 $payload
 Test-NotificationRequest POST $api $sender 409 ($payload.Replace('Title','Changed'))
 Test-NotificationRequest POST $api $sender 422 '{}'
 Test-NotificationRequest POST $api $sender 400 '{"caller_id":"fake"}'
-Test-NotificationRequest PATCH "$api/123/read" $userToken 200
+Test-NotificationRequest PATCH "$api/123/read" $userToken 400
+$receipt = Invoke-RestMethod -Method Post -Uri $api -Headers @{Authorization="Bearer $sender"; 'Idempotency-Key'=$key} -ContentType application/json -Body $payload
+Test-NotificationRequest PATCH "$api/$($receipt.notification_id)/read" $userToken 200
+Test-NotificationRequest GET "$api/unread-count" $userToken 200
 ```
 
 Liveness returns `Alive`. Readiness requires PostgreSQL. RabbitMQ may report `down`. Check both fields individually. The unknown service has a signed send scope, so its 403 isolates the sender allowlist check. The 400 verifies rejection of an identity override in the request body.

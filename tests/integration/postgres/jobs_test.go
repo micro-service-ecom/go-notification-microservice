@@ -58,7 +58,7 @@ func TestPublisherWorkers(t *testing.T) {
 		t.Fatal("not ready after migration")
 	}
 	service := application.Acceptor{Store: store}
-	router := httpapi.NewRouter(config.Config{HTTP: config.DefaultHTTP(), AllowedSenders: []string{"okr"}}, health.Checks{Postgres: store.Ready, RabbitMQ: func(context.Context) bool { return false }}, service)
+	router := httpapi.NewRouter(config.Config{HTTP: config.DefaultHTTP(), AllowedSenders: []string{"okr"}}, health.Checks{Postgres: store.Ready, RabbitMQ: func(context.Context) bool { return false }}, service, application.Inbox{})
 	send := func(key, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/v1/notifications", strings.NewReader(body))
 		req.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{{}}}}
@@ -69,7 +69,7 @@ func TestPublisherWorkers(t *testing.T) {
 		router.ServeHTTP(w, req)
 		return w
 	}
-	const both = `{"recipient_id":"001","type":"okr.test","subject":"title","body":"hello","channels":["email","push"],"email":"test@example.org","metadata":{"a":"1","b":"2"}}`
+	const both = `{"recipient_id":"001","type":"comment.added","subject":"title","body":"hello","channels":["email","push"],"email":"test@example.org","metadata":{"objective_id":"1","comment_id":"2"}}`
 	ctx := t.Context()
 	post := func(key string) application.Event {
 		w := send(key, both)

@@ -119,11 +119,13 @@ func newRig(t *testing.T, n int, profile string) *rig {
 			"-v", filepath.Join(r.root, "api") + ":/bin/test-api:ro",
 			"-v", probe + ":/probe",
 			"-v", mount("mailbox.json", "mailbox.json"),
+			"-v", mount("inbox.key", "inbox.key"),
 			"-v", mount("ca/ca.crt", "ca.crt"),
 			"-v", mount(name+"/server.crt", "server.crt"),
 			"-v", mount(name+"/server.key", "server.key"),
 			"-e", "EXPECTED_SIDECAR_URI=spiffe://pmf.dev/" + name + "/envoy",
 			"-e", "MAILBOX_KEYS_FILE=/etc/pmf/mailbox.json",
+			"-e", "INBOX_CURSOR_KEY_FILE=/etc/pmf/inbox.key",
 			"-e", "APP_ENV=development",
 
 			"-e", "DATABASE_URL",
@@ -335,4 +337,51 @@ func TestResilienceSmoke(t *testing.T) {
 	}
 	r.done(t, 10)
 	r.calls(t, 0)
+	t.Run("user inbox through Envoy", func(t *testing.T) {
+		token, err := devtoken.Issue([]string{"user", "test"}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := func(method, path, body string, out any) {
+			t.Helper()
+			req, err := http.NewRequestWithContext(t.Context(), method, r.addresses[0]+"/api/v1/notifications"+path, strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != 200 || res.Header.Get("Cache-Control") != "no-store" || json.NewDecoder(res.Body).Decode(out) != nil {
+				t.Fatalf("unexpected inbox response %s %d", path, res.StatusCode)
+			}
+		}
+		var page struct {
+			Items  []struct{ ID string }
+			Cutoff string
+			Next   string `json:"next_cursor"`
+		}
+		call("GET", "?limit=1", "", &page)
+		if len(page.Items) != 1 || page.Next == "" || page.Cutoff == "" {
+			t.Fatal("missing first page")
+		}
+		var single struct {
+			At time.Time `json:"read_at"`
+		}
+		call("PATCH", "/"+page.Items[0].ID+"/read", "", &single)
+		var all struct {
+			Count int `json:"updated_count"`
+		}
+		call("PATCH", "/read-all", fmt.Sprintf(`{"cutoff":%q}`, page.Cutoff), &all)
+		var count struct {
+			Unread *int `json:"unread_count"`
+		}
+		call("GET", "/unread-count", "", &count)
+		if single.At.IsZero() || all.Count != 9 || count.Unread == nil || *count.Unread != 0 {
+			t.Fatal("unexpected read state")
+		}
+	})
 }

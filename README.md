@@ -2,7 +2,7 @@
 
 See the [13-stage implementation plan](docs/implementation/README.md) for the proposed design, feature breakdown and review checklists.
 
-The Linux containers run the Go API behind the [reusable Envoy sidecar](docs/implementation/stages/04a-envoy-sidecar.md). Envoy verifies access tokens. The API accepts the assigned Envoy client certificate over mutual TLS and authorizes each request. **POST now commits a receipt and inbox item to PostgreSQL.** External channels also create pending delivery rows and a shared outbox event. A background publisher sends event IDs to RabbitMQ. Development workers simulate push and email. The development inbox endpoints still return sample data.
+The Linux containers run the Go API behind the [reusable Envoy sidecar](docs/implementation/stages/04a-envoy-sidecar.md). Envoy verifies access tokens. The API accepts the assigned Envoy client certificate over mutual TLS and authorizes each request. **POST now commits a receipt and inbox item to PostgreSQL.** External channels also create pending delivery rows and a shared outbox event. A background publisher sends event IDs to RabbitMQ. Development workers simulate push and email. [Stage 08](docs/implementation/stages/08-inbox.md) serves the persistent user inbox in both modes.
 
 Follow [one POST from port 8001 to the Go handler and back](docs/request-walkthrough.md) to see which files run at startup, which functions run on each request and where to set breakpoints.
 
@@ -20,7 +20,7 @@ See [test isolation](docs/testing.md) and [Stage 07A](docs/implementation/stages
 
 ## Run locally
 
-See [Verify Stage 05 offline](docs/verify-offline.md) for a no-download restart, manual authorization checks and request tracing in PowerShell.
+See [Verify creation and inbox access offline](docs/verify-offline.md) for a no-download restart, manual authorization checks and request tracing in PowerShell.
 
 Use Docker Compose with Linux containers. Keep `auth-sidecar` and `notification-service` as sibling directories. Run these commands from `notification-service`. Copy [.env.example](.env.example) to `.env` only on a fresh checkout, set `APP_ENV=development` and supply four distinct random dependency passwords. Existing users can remove legacy `JWT_SECRET` and `JWT_ISSUER=pmf-gateway` entries. Old HS256 tokens no longer work.
 
@@ -34,11 +34,11 @@ docker compose run --rm migrate up
 docker compose up -d --wait
 ```
 
-**Upgrading from Stage 04** - Set `SIDECAR_IMAGE=pmf-auth-sidecar:1.1.0` if pinned in `.env` and rebuild as above. With existing credentials, substitute `docker compose run --rm devkeys --mailbox-only` for the full generation command once. Skip it if `mailbox.json` already exists. Keep the existing database volume and run bootstrap and migrate as above.
+**Upgrading an existing development setup** — Rebuild the tools and service. Skip full key generation. Run `docker compose run --rm devkeys --cursor-only` once if `inbox.key` is missing. For a pre-Stage 05 setup missing `mailbox.json`, also run `docker compose run --rm devkeys --mailbox-only`. Keep existing data and credentials. Stage 08 uses schema version 5.
 
 Key generation runs **once** and refuses to overwrite existing files. Run it before starting the containers. On native Linux, create a private `.devkeys` directory owned by your user and set `PMF_USER` to your numeric non-root `uid:gid` in `.env` so the tools and runtime can read the bind mounts. Docker Desktop uses the image default `10001:10001`. To rotate development keys, select a fresh `PMF_KEY_DIR`, generate again and recreate both containers. Preserve the original mailbox key ring for stored destinations when changing TLS or JWT keys. Secure the directory locally. Only `devtoken` receives the JWT signing key at issuance time.
 
-Use `docker compose up -d --wait envoy` to check liveness without starting the database or broker. Compose still requires the password variables. Envoy publishes `127.0.0.1:8001` by default. Change `ENVOY_PORT` for another host port. The API's container port 8101 is private. The proxy and API communicate using TLS 1.3. Production mode exposes health paths and the protected POST and refuses development key or token generation.
+Use `docker compose up -d --wait envoy` to check liveness without starting the database or broker. Compose still requires the password variables. Envoy publishes `127.0.0.1:8001` by default. Change `ENVOY_PORT` for another host port. The API's container port 8101 is private. The proxy and API communicate using TLS 1.3. Production mode exposes health paths and protected notification routes and refuses development key or token generation.
 
 Generate fresh 15-minute tokens and create a real local inbox entry in PowerShell.
 
@@ -52,25 +52,32 @@ $user = @{ Authorization = "Bearer $userToken" }
 $service['Idempotency-Key'] = [guid]::NewGuid().ToString()
 $body = '{"recipient_id":"user-123","type":"okr.assigned","subject":"New objective","body":"Review it","channels":[]}'
 # Repeat the next command with the same headers and body to recover the same ID.
-Invoke-RestMethod -Method Post -Uri $api -Headers $service -ContentType application/json -Body $body
-Invoke-RestMethod -Uri $api -Headers $user
+$receipt = Invoke-RestMethod -Method Post -Uri $api -Headers $service -ContentType application/json -Body $body
+$page = Invoke-RestMethod -Uri $api -Headers $user
+$page.items
 Invoke-RestMethod -Uri "$api/unread-count" -Headers $user
-Invoke-RestMethod -Method Patch -Uri "$api/123/read" -Headers $user
-Invoke-RestMethod -Method Patch -Uri "$api/read-all" -Headers $user
+Invoke-RestMethod -Method Patch -Uri "$api/$($receipt.notification_id)/read" -Headers $user
+# Mark all remaining items through this page's cutoff. Reuse $readAll for retries.
+$readAll = @{ cutoff = $page.cutoff } | ConvertTo-Json
+Invoke-RestMethod -Method Patch -Uri "$api/read-all" -Headers $user -ContentType application/json -Body $readAll
 ```
 
 The issuer is `pmf-auth-dev`. Envoy requires the `notification-service` audience, RS256, the configured key ID and a namespaced subject. Invalid credentials receive 401. A service needs the `notifications:send` scope and an ID in `NOTIFICATION_ALLOWED_SENDERS`. Set that variable explicitly empty to block all senders. Inbox reads require `notifications:read` and mutations require `notifications:update`. Insufficient permissions return 403. See the [Stage 04 contract](docs/implementation/stages/04-jwt-access.md).
 
 | Method | Path | Access | Response |
 | --- | --- | --- | --- |
-| GET | `/` | Public | 200, original JSON greeting |
+| GET | `/` | Public in development | 200, original JSON greeting |
 | GET | `/health/live` | Public | 200, Alive |
 | GET | `/health/ready` | Public | 200 when accepting writes, otherwise 503. |
 | POST | `/api/v1/notifications` | Service | 202 with committed `notification_id` |
-| GET | `/api/v1/notifications` | User | 200, static inbox |
-| GET | `/api/v1/notifications/unread-count` | User | 200, 0 |
-| PATCH | `/api/v1/notifications/{id}/read` | User | 200, static confirmation |
-| PATCH | `/api/v1/notifications/read-all` | User | 200, static confirmation |
+| GET | `/api/v1/notifications` | User | 200 with `items`, `next_cursor` and `cutoff` |
+| GET | `/api/v1/notifications/unread-count` | User | 200 with `unread_count` |
+| PATCH | `/api/v1/notifications/{id}/read` | User | 200 with `id` and original `read_at` |
+| PATCH | `/api/v1/notifications/read-all` | User | 200 with `updated_count` and `cutoff` |
+
+List requests support `limit` (1–100, default 20), `unread_only=true|false` and `cursor`. Keep the same filter when following `next_cursor`. Read-all covers every page. The user ID comes from the verified token. Inbox items are retained indefinitely. Each deployment must use one unambiguous recipient namespace.
+
+Mount a dedicated file containing 32 random bytes at `INBOX_CURSOR_KEY_FILE` (container default `/etc/pmf/inbox.key`). Use the same key on every replica. Rotation invalidates existing cursors, so restart pagination after a rotation. Only the [approved ID fields](docs/implementation/stages/08-inbox.md#metadata-approval) can accompany new notifications. Omit metadata for any other type.
 
 ### Readiness
 
@@ -150,7 +157,7 @@ go test -count=1 -v -tags=integration ./tests/integration/postgres/...
 main.go                       HTTP startup and dependency wiring
 cmd/
   checkdeps/main.go           PostgreSQL and RabbitMQ connection check
-  devkeys/main.go             Development CA, mTLS, JWKS and mailbox keys
+  devkeys/main.go             Development CA, mTLS, JWKS, mailbox and cursor keys
   devtoken/main.go            Local RS256 JWT generator
   migrate/main.go             Service-local migration command
   migrate/tests/              Migration command tests and tests.md
@@ -172,7 +179,7 @@ internal/
     create_json.go            Strict decoding and safe JSON error messages
     middleware.go             Request IDs, logs and recovery
     limits.go, deadline.go     Concurrency, body limits and timeouts
-    router.go                 Routes and development inbox handlers
+    router.go                 Authenticated routes and health checks
     server.go                 HTTP listener and shutdown
     tests/                    Router and middleware tests with tests.md
 deploy/routes.json            Route contract for Envoy

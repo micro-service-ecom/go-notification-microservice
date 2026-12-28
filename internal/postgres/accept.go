@@ -79,6 +79,16 @@ func loadReceipt(ctx context.Context, db interface {
 	return receipt, nil
 }
 
+func (a *Acceptance) LookupReceipt(ctx context.Context, r application.Request) (application.Receipt, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, a.pool.timeout)
+	defer cancel()
+	receipt, err := loadReceipt(ctx, a.pool.pool, r)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return application.Receipt{}, false, nil
+	}
+	return receipt, err == nil, err
+}
+
 func (a *Acceptance) ReserveOrLoad(ctx context.Context, r application.Request, candidate application.Receipt) (application.Receipt, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.pool.timeout)
 	defer cancel()

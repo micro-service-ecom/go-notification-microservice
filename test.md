@@ -1,5 +1,24 @@
 # Notification Service test results
 
+## Stage 08 · Persistent inbox · 2026-12-28
+
+- PASS. Go 1.27.4 module verification, build, vet with integration and resilience tags, unit and architecture tests, Linux unit race checks and Compose configuration validation.
+- PASS. [Metadata](internal/notification/domain/metadata_test.go), [receipt replay and cursors](internal/notification/application/inbox_test.go), [cursor key configuration](internal/config/tests/cursor_test.go) and [HTTP contract](internal/transport/http/tests/inbox_test.go). Two application instances sharing a key could continue the same page sequence. A changed key, owner, filter or cursor failed validation.
+- PASS. Database isolation decoy (39.235 s) followed by the disposable PostgreSQL and RabbitMQ integration suite (340.522 s). The [inbox fixture](tests/integration/postgres/inbox_test.go) verified owner isolation, equal timestamps, concurrent reads, failed bulk update rollback, cutoff retries, unavailable storage and pending deliveries without providers.
+- PASS. [Envoy smoke](tests/integration/postgres/resilience_test.go) (91.203 s) created ten entries and exercised all four routes with a signed user token. Marking one item read and applying the page cutoff updated nine more and left zero unread.
+- PASS. The sibling sidecar's two-service Compose suite ran without RabbitMQ. It verified JWT and mTLS handling, foreign item protection, rejected query overrides, production-mode inbox access and POST replay after restart. The Go verifier took 21.300 s.
+
+### Inbox query plans
+
+The focused Stage 02 and 08 rerun passed in 209.164 s. [PostgreSQL 17 plans](tests/integration/postgres/plans_test.go) used 100,000 synthetic notifications with 30,000 entries and 300 unread for one recipient. These are individual local SQL execution times. HTTP and connection-pool latency are excluded.
+
+| Operation | Index | Time |
+| --- | --- | --- |
+| First 21 rows | `idx_notifications_recipient_created` | 0.421 ms |
+| Next 21 unread after a timestamp and UUID | `idx_notifications_recipient_unread` | 1.588 ms |
+| Count unread | `idx_notifications_recipient_unread` | 3.166 ms |
+| Mark 300 unread rows read | `idx_notifications_recipient_unread` | 23.853 ms |
+
 ## Test isolation and Stage 07A · 2026-12-25
 
 PASS. Linux unit race checks in a disposable Go Alpine container with read-only source mounts. These checks exclude the Docker integration suites.
