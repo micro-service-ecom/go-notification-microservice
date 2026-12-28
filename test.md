@@ -1,5 +1,11 @@
 # Notification Service test results
 
+## Technical design verification · 2026-12-28
+
+- PASS. Unit and architecture tests passed with `go test -p 1 -count=1 ./...` after a retry with Go build cache access.
+- PASS. `TestDatabaseIsolation` passed in 17.540 s. The remaining PostgreSQL and RabbitMQ integration suite passed in 260.660 s on disposable infrastructure.
+- PASS. The [technical design](docs/technical-design.md) sequence diagram rendered in light and dark themes using VS Code's bundled Mermaid renderer.
+
 ## GitHub Actions CI · 2026-12-28
 
 - PASS locally. Actionlint v1.7.9 validated the [workflow](.github/workflows/ci.yml). Module verification, integration-tagged vet, unit and architecture tests, Go build and Docker build passed.

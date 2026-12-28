@@ -1,5 +1,7 @@
 # Notification service
 
+The [technical design](docs/technical-design.md) describes the current API, data model, delivery guarantees and production limits.
+
 See the [13-stage implementation plan](docs/implementation/README.md) for the proposed design, feature breakdown and review checklists.
 
 The Linux containers run the Go API behind the [reusable Envoy sidecar](docs/implementation/stages/04a-envoy-sidecar.md). Envoy verifies access tokens. The API accepts the assigned Envoy client certificate over mutual TLS and authorizes each request. **POST now commits a receipt and inbox item to PostgreSQL.** External channels also create pending delivery rows and a shared outbox event. A background publisher sends event IDs to RabbitMQ. Development workers simulate push and email. [Stage 08](docs/implementation/stages/08-inbox.md) serves the persistent user inbox in both modes.
