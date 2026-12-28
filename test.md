@@ -1,5 +1,10 @@
 # Notification Service test results
 
+## GitHub Actions CI · 2026-12-28
+
+- PASS locally. Actionlint v1.7.9 validated the [workflow](.github/workflows/ci.yml). Module verification, integration-tagged vet, unit and architecture tests, Go build and Docker build passed.
+- PASS. `TestDatabaseIsolation` passed in 22.141 s. The remaining PostgreSQL and RabbitMQ integration tests passed in 343.365 s. The workflow runs the isolation check first and excludes it from the second command.
+
 ## Runtime configuration and publication limits · 2026-12-28
 
 - PASS. Module verification, build, tagged vet and notification unit and architecture coverage took 89.72 s. Go reported 309 passed tests and subtests, 0 failed and 0 skipped, with 60.3% statement coverage. These counts exclude integration and sidecar runs.
