@@ -7,14 +7,20 @@ import (
 )
 
 type Acceptance struct {
-	Database      Database
-	KeyFile       string
-	CursorKeyFile string
-	Budget        int64
+	Database      Database // PostgreSQL pool settings
+	KeyFile       string   // Mailbox encryption key ring
+	CursorKeyFile string   // Inbox cursor signing key
+	Budget        int64    // Storage ceiling in bytes
 }
 
 func LoadAcceptance(development bool) (Acceptance, error) {
-	db, err := LoadDatabase()
+	if err := loadEnv(); err != nil {
+		return Acceptance{}, err
+	}
+	return acceptanceSettings(development)
+}
+func acceptanceSettings(development bool) (Acceptance, error) {
+	db, err := databaseSettings()
 	if err != nil {
 		return Acceptance{}, err
 	}

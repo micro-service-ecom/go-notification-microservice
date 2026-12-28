@@ -30,7 +30,13 @@ Run the database suite with Docker available using `go test -count=1 -tags=integ
 
 ### Stage 08 inbox
 
-After the isolation check, use `go test -count=1 -tags=integration -run '^TestStage08Inbox with Node 22+ and Chrome or Edge to verify the offline walkthrough simulator. Set `CHROME_BIN` if the executable is outside the default locations. The [browser results](../test.md#interactive-flow-simulator) include simulated Stage 05 behavior. For the running Stage 05 code, follow the [request walkthrough](request-walkthrough.md). ./tests/integration/postgres` to test pagination, ownership, read races, rollback, legacy filtering and unavailable storage. Run `./scripts/test-resilience.ps1 -Profile smoke` to exercise all four inbox routes through Envoy with an isolated user token. Use the full database suite to verify query plans.
+After the isolation check, use `go test -count=1 -tags=integration -run '^TestStage08Inbox$' ./tests/integration/postgres` to test pagination, ownership, read races, rollback, legacy filtering and unavailable storage. Run `./scripts/test-resilience.ps1 -Profile smoke` to exercise all four inbox routes through Envoy with an isolated user token. Use the full database suite to verify query plans.
+
+### Stages 09 and 10
+
+Run `go test -count=1 ./internal/config ./internal/delivery/... ./internal/notification/application` to check mode validation, generic push payloads, lost replies, SMTP over STARTTLS and MIME encoding. The tests use loopback servers and disposable credentials.
+
+After the isolation check, run `go test -count=1 -tags=integration -run '^TestProviderPacingAndRetryIdentity$' ./tests/integration/postgres` for shared rate limits and retry identity. The [manual provider check](../README.md#onesignal-and-mailtrap-sandbox) is separate and can send a real push.
 
 ### Walkthrough
 

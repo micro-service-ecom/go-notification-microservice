@@ -10,17 +10,17 @@ import (
 )
 
 type HTTP struct {
-	Addr              string
-	ReadHeaderTimeout time.Duration
-	ReadTimeout       time.Duration
-	WriteTimeout      time.Duration
-	IdleTimeout       time.Duration
-	RequestTimeout    time.Duration
-	ShutdownTimeout   time.Duration
-	MaxHeaderBytes    int
-	MaxBodyBytes      int
-	MaxConnections    int
-	MaxInFlight       int
+	Addr              string        // API listener
+	ReadHeaderTimeout time.Duration // Receive headers
+	ReadTimeout       time.Duration // Read request
+	WriteTimeout      time.Duration // Write response
+	IdleTimeout       time.Duration // Idle connection lifetime
+	RequestTimeout    time.Duration // Handler budget
+	ShutdownTimeout   time.Duration // Graceful drain budget
+	MaxHeaderBytes    int           // Header size limit
+	MaxBodyBytes      int           // Payload size limit
+	MaxConnections    int           // Open connection limit
+	MaxInFlight       int           // Active request limit
 }
 
 func DefaultHTTP() HTTP {
@@ -63,8 +63,17 @@ func configureHTTP(h *HTTP) error {
 			*dst = d
 		}
 	}
-	if h.ReadHeaderTimeout > h.ReadTimeout || h.ReadTimeout >= h.WriteTimeout-h.RequestTimeout || h.WriteTimeout >= 60*time.Second-h.ReadHeaderTimeout {
-		return errors.New("inconsistent HTTP_READ_HEADER_TIMEOUT, HTTP_READ_TIMEOUT, HTTP_REQUEST_TIMEOUT or HTTP_WRITE_TIMEOUT for 60s gateway")
+	var e env
+	route := e.duration("ENVOY_ROUTE_TIMEOUT", 20*time.Second)
+	connect := e.duration("ENVOY_CONNECT_TIMEOUT", 3*time.Second)
+	if e.err != nil {
+		return e.err
+	}
+	if h.RequestTimeout >= route-connect {
+		return errors.New("HTTP_REQUEST_TIMEOUT and ENVOY_CONNECT_TIMEOUT must fit ENVOY_ROUTE_TIMEOUT")
+	}
+	if h.ReadHeaderTimeout > h.ReadTimeout || h.ReadTimeout >= h.WriteTimeout-h.RequestTimeout || h.WriteTimeout > route {
+		return errors.New("inconsistent HTTP_READ_HEADER_TIMEOUT, HTTP_READ_TIMEOUT, HTTP_REQUEST_TIMEOUT HTTP_WRITE_TIMEOUT or ENVOY_ROUTE_TIMEOUT")
 	}
 	for key, dst := range map[string]*int{
 		"HTTP_MAX_HEADER_BYTES": &h.MaxHeaderBytes,

@@ -8,25 +8,25 @@ import (
 )
 
 type Config struct {
-	Development    bool
-	HTTP           HTTP
-	AllowedSenders []string
-	TLS            ServerTLS
-	Readiness      Readiness
+	Development    bool      // Enable development mode
+	HTTP           HTTP      // API listener and limits
+	AllowedSenders []string  // Authorized service identities
+	TLS            ServerTLS // Service certificate paths and peer identity
+	Readiness      Readiness // Probe endpoints
 }
 
 // Readiness uses optional runtime credentials. The HTTP server can start offline.
 type Readiness struct {
-	PostgresURL string
-	RabbitMQURL string
+	PostgresURL string // Runtime database endpoint
+	RabbitMQURL string // AMQP endpoint
 }
 
 type ServerTLS struct {
-	CA, Cert, Key, ClientURI string
+	CA, Cert, Key, ClientURI string // Trust root, server certificate, private key and expected peer
 }
 
 func setting(name, fallback string) string {
-	if v, ok := os.LookupEnv(name); ok {
+	if v, ok := os.LookupEnv(name); ok && v != "" {
 		return v
 	}
 	return fallback

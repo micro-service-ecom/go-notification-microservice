@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"notification-service/internal/config"
 	"notification-service/internal/delivery"
+	"notification-service/internal/delivery/onesignal"
+	"notification-service/internal/delivery/smtp"
 	"notification-service/internal/health"
 	"notification-service/internal/mailbox"
 	"notification-service/internal/notification/application"
@@ -17,11 +19,9 @@ import (
 )
 
 // Run connects the HTTP adapter to dependency probes and starts the listener.
-func Run(ctx context.Context, cfg config.Config) error {
-	settings, err := config.LoadAcceptance(cfg.Development)
-	if err != nil {
-		return err
-	}
+func Run(ctx context.Context, runtime config.Runtime) error {
+	cfg, settings, jobs, providers := runtime.Config, runtime.Acceptance, runtime.Jobs, runtime.Providers
+	slog.Info("notification configuration", "workers", jobs.Workers, "batch", jobs.Batch, "push_attempts", jobs.PushPolicy.Attempts, "email_attempts", jobs.EmailPolicy.Attempts)
 	keys, err := mailbox.Load(settings.KeyFile)
 	if err != nil {
 		return err
@@ -36,11 +36,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 	}
 	defer pool.Close()
 	store := postgres.NewAcceptance(pool, keys, settings.Budget)
-	checks := health.Checks{Postgres: store.Ready, RabbitMQ: func(ctx context.Context) bool { return rabbitmq.Ping(ctx, cfg.Readiness.RabbitMQURL) }}
-	jobs, err := config.LoadJobs(cfg, settings.Database.OperationTimeout)
-	if err != nil {
-		return err
-	}
+	checks := health.Checks{Timeout: runtime.Health.Probe, Postgres: store.Ready, RabbitMQ: func(ctx context.Context) bool { return rabbitmq.Probe(ctx, jobs.URL, runtime.Health.Broker) }}
 	run, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
@@ -50,16 +46,23 @@ func Run(ctx context.Context, cfg config.Config) error {
 			select {
 			case <-run.Done():
 				return
-			case <-time.After(min(jobs.Stale, time.Minute)):
+			case <-time.After(jobs.Scan):
 				if stale, err := pool.Stale(run, jobs.Stale); err == nil && stale {
 					slog.Warn("overdue outbox events", "threshold", jobs.Stale)
 				}
 			}
 		}
 	})
+	d := application.Deliverer{Store: store, Lease: jobs.Delivery, Push: jobs.Push, Email: jobs.Email, Busy: jobs.Busy, PushPolicy: jobs.PushPolicy, EmailPolicy: jobs.EmailPolicy}
 	if jobs.Fake {
 		slog.Warn("development workers simulate provider acceptance", "workers", jobs.Workers)
-		d := application.Deliverer{Store: store, Sender: delivery.Fake{}, Lease: jobs.Delivery, Push: jobs.Push, Email: jobs.Email, Limit: jobs.Attempts}
+		d.Sender = delivery.Fake{}
+	} else if providers.Enabled {
+		d.Store = postgres.PacedDeliveries{Acceptance: store, PushInterval: providers.PushInterval, EmailInterval: providers.SMTP.Interval}
+		d.Sender = delivery.Channels{Push: onesignal.New(providers.AppID, providers.APIKey, providers.PushOptions), Email: smtp.New(providers.SMTP)}
+		slog.Warn("workers send real OneSignal pushes and Mailtrap sandbox email", "workers", jobs.Workers)
+	}
+	if d.Sender != nil {
 		for range jobs.Workers {
 			wg.Go(func() { worker.Consume(run, jobs, d) })
 		}

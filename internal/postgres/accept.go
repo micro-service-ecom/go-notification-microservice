@@ -28,7 +28,7 @@ func NewAcceptance(p *Pool, keys *mailbox.Keys, budget int64) *Acceptance {
 // and TOAST. This is a soft budget, independent of host disk alarms.
 func (a *Acceptance) space(ctx context.Context) (bool, error) {
 	a.mu.Lock()
-	if time.Since(a.checked) < 5*time.Second {
+	if time.Since(a.checked)<a.pool.storageCheck {
 		full := a.full
 		a.mu.Unlock()
 		return !full, nil

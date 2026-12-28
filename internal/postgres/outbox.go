@@ -17,7 +17,7 @@ func (p *Pool) ClaimEvents(ctx context.Context, n int, lease time.Duration) ([]a
  ORDER BY due_at,event_id LIMIT $1 FOR UPDATE SKIP LOCKED
 ), claimed AS (
  UPDATE notification.outbox_events e SET status='claimed',lease_token=gen_random_uuid(),
- lease_until=now()+$2::bigint*interval '1 microsecond',attempt_count=attempt_count+1
+ lease_until=now()+$2::bigint*interval '1 microsecond'
  FROM due WHERE e.event_id=due.event_id
  RETURNING e.version,e.event_id::text,e.notification_id::text,e.delivery_id::text,e.lease_token::text,e.attempt_count,due.status='claimed' AS expired,due.due_at
 ) SELECT version,event_id,notification_id,delivery_id,lease_token,attempt_count,expired,
@@ -34,11 +34,23 @@ func (p *Pool) ClaimEvents(ctx context.Context, n int, lease time.Duration) ([]a
 	})
 }
 
+// BeginPublish fences stale owners and charges only submissions about to start.
+func (p *Pool) BeginPublish(ctx context.Context, c app.Claim) error {
+	ctx, cancel := context.WithTimeout(ctx, p.timeout)
+	defer cancel()
+	tag, err := p.pool.Exec(ctx, `UPDATE notification.outbox_events SET attempt_count=attempt_count+1
+ WHERE event_id=$1 AND lease_token=$2 AND status='claimed' AND lease_until>clock_timestamp()
+ AND resolved_at IS NULL AND attempt_count=$3`, c.ID, c.Token, c.Attempt)
+	if err == nil && tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return err
+}
 func (p *Pool) FinishPublish(ctx context.Context, c app.Claim, reason string, delay time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	_, err := p.pool.Exec(ctx, `UPDATE notification.outbox_events SET
- status=CASE WHEN $3='' THEN 'published' ELSE 'pending' END,
+ status=CASE WHEN $3='' THEN 'published' WHEN $3='attempts_exhausted' THEN 'held' ELSE 'pending' END,
  published_at=CASE WHEN $3='' THEN now() ELSE published_at END,
  available_at=CASE WHEN $3='' THEN available_at ELSE now()+$4::bigint*interval '1 microsecond' END,
  last_error_code=nullif($3,''),lease_token=NULL,lease_until=NULL

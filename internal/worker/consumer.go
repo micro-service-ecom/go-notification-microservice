@@ -7,14 +7,13 @@ import (
 	"notification-service/internal/fault"
 	app "notification-service/internal/notification/application"
 	"notification-service/internal/rabbitmq"
-	"time"
 )
 
 func Consume(ctx context.Context, j config.Jobs, d app.Deliverer) {
 	for failures := 1; ctx.Err() == nil; failures++ {
 		if !d.Store.CanConsume(ctx) {
 			slog.Warn("consumer waiting for writable storage")
-			wait(ctx, app.Backoff(failures, time.Second, j.MaxBackoff))
+			wait(ctx, j.Reconnect.Delay(failures))
 			continue
 		}
 		session, err := rabbitmq.Open(ctx, j, false)
@@ -48,7 +47,7 @@ func Consume(ctx context.Context, j config.Jobs, d app.Deliverer) {
 		}
 		if ctx.Err() == nil {
 			slog.Warn("consumer reconnecting")
-			wait(ctx, app.Backoff(failures, time.Second, j.MaxBackoff))
+			wait(ctx, j.Reconnect.Delay(failures))
 		}
 	}
 }

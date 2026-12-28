@@ -2,6 +2,8 @@
 
 ## Background delivery
 
+`TestProviderPacingAndRetryIdentity` uses two stores against the disposable database. It verifies a shared provider cooldown, scheduled delivery without an attempt, independent channel results, unchanged inbox state and stable retry identity.
+
 Run `go test -tags=integration -count=1 -run TestPublisherWorkers ./tests/integration/postgres` from the service root. The test creates dedicated PostgreSQL and RabbitMQ containers with random local ports and credentials. It expects one simulated push acceptance per notification, two uncertain email attempts ending in exhaustion, a resolved event for each initial job and retry, and one quarantine entry for duplicate malformed input. It also checks lease takeover, persistent ID-only messages, dead-letter routing and mandatory returns.
 
 Run `go test -count=1 -v -tags=integration ./tests/integration/postgres/...` from the project root with Docker running. The suite builds the migration command and starts a disposable PostgreSQL 17 container on a random loopback port. It generates its own credentials and removes the container after the run.
@@ -16,10 +18,12 @@ Run `go test -count=1 -v -tags=integration ./tests/integration/postgres/...` fro
 | --- | --- | --- |
 | Bootstrap | Create a separate gateway schema, then provision the notification roles twice. | Both runs succeed. The migration version starts as unversioned. |
 | Concurrent upgrades | Run two upgrades at once and then run a third. | Both concurrent commands succeed. The third reports no changes. |
-| Oversized rollback | Request six rollback steps when only five exist. | The command fails. The database stays at clean version 5. |
+| Oversized rollback | Request eight rollback steps when only seven exist. | The command fails. The database stays at clean version 7. |
+| Publisher rollback | Roll back from version 7 to 6. | Held publications become pending and retain their attempt count. |
+| Provider rollback | Roll back from version 6 to version 5. | The provider limits table is removed. |
 | Single rollback | Roll back from version 5 to version 4. | The runtime role loses receipt read access and notification update access. |
-| Upgrade with data | Roll back two more steps, insert one receipt and inbox item at version 2, then upgrade. | Version 5 retains the inbox item. |
-| Full rollback | Roll back all five steps and upgrade again. | Only the migration history table remains before the new upgrade. Version 5 installs again. |
+| Upgrade with data | Roll back two more steps, insert one receipt and inbox item at version 2, then upgrade. | Version 7 retains the inbox item. |
+| Full rollback | Roll back all seven steps and upgrade again. | Only the migration history table remains before the new upgrade. Version 7 installs again. |
 | Failed migration | Pre-create a conflicting table in a separate database and attempt the upgrade twice. | Both runs report dirty version 1. The receipts table is absent and the gateway sentinel stays unchanged. |
 | Gateway isolation | Try to read the gateway outbox and update its migration history as each notification role. | Both roles receive permission errors. The gateway version and outbox IDs remain 42 and 11. |
 | Runtime restrictions | Try to create or alter tables, read migration history, delete inbox rows, change outbox delivery IDs or change provider keys. | Each operation fails with insufficient privileges. |

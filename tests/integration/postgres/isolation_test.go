@@ -38,7 +38,7 @@ func TestDatabaseIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.bootstrap(t, "postgres")
-	c.migrate(t, "version 5", "up")
+	c.migrate(t, "version 7", "up")
 	ln.(*net.TCPListener).SetDeadline(time.Now().Add(100 * time.Millisecond))
 	if conn, err := ln.Accept(); err == nil {
 		conn.Close()

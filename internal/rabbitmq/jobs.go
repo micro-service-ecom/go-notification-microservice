@@ -17,21 +17,22 @@ const DeadQueue = Queue + ".dlq"
 const exchange = Queue + ".dlx"
 
 type Session struct {
-	conn     *amqp.Connection
-	ch       *amqp.Channel
-	socket   net.Conn
-	closed   chan *amqp.Error
-	returns  chan amqp.Return
-	confirms chan amqp.Confirmation
+	closeTimeout time.Duration
+	conn         *amqp.Connection
+	ch           *amqp.Channel
+	socket       net.Conn
+	closed       chan *amqp.Error
+	returns      chan amqp.Return
+	confirms     chan amqp.Confirmation
 }
 
-func (s *Session) Close() { s.conn.CloseDeadline(time.Now().Add(time.Second)); s.socket.Close() }
+func (s *Session) Close() { s.conn.CloseDeadline(time.Now().Add(s.closeTimeout)); s.socket.Close() }
 func Open(parent context.Context, j config.Jobs, publisher bool) (*Session, error) {
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, j.Connect)
 	defer cancel()
-	s := new(Session)
+	s := &Session{closeTimeout: j.Close}
 	var stop func() bool
-	conn, err := amqp.DialConfig(j.URL, amqp.Config{Dial: func(network, addr string) (net.Conn, error) {
+	conn, err := amqp.DialConfig(j.URL, amqp.Config{Heartbeat: j.Heartbeat, Dial: func(network, addr string) (net.Conn, error) {
 		socket, e := (&net.Dialer{}).DialContext(ctx, network, addr)
 		if e == nil {
 			s.socket = socket

@@ -63,7 +63,7 @@ func TestStage05(t *testing.T) {
 	if store.Ready(t.Context()) {
 		t.Fatal("ready before migration")
 	}
-	c.migrate(t, "version 5", "up")
+	c.migrate(t, "version 7", "up")
 	if !store.Ready(t.Context()) {
 		t.Fatal("not ready after migration")
 	}

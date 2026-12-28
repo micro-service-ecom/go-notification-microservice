@@ -6,11 +6,49 @@ The Linux containers run the Go API behind the [reusable Envoy sidecar](docs/imp
 
 Follow [one POST from port 8001 to the Go handler and back](docs/request-walkthrough.md) to see which files run at startup, which functions run on each request and where to set breakpoints.
 
+## Configuration
+
+The [example environment](.env.example) describes each setting. Local runs load the process environment first, then the working directory's `.env`. Leave optional entries commented to use the [Go defaults](internal/config/). An empty optional tuning value also uses its default. Explicit zero and false values are validated as supplied. Quote values containing spaces or `#`. Required credentials have no fallback. An explicitly empty sender list denies every sender.
+
+Compose forwards application overrides only to the containers that use them. Port mappings, container key paths, the local queue layout and Docker shutdown grace belong to the deployment. Native connection URL overrides are for runs outside Compose. Recreate affected containers after changing environment values. Rebuild after changing Go defaults. Avoid printing resolved Compose configuration with real credentials.
+
+For an upgrade, build `pmf-auth-sidecar:1.2.0` from the sibling checkout and update any older `SIDECAR_IMAGE` pin. Stop previous publishers, rebuild the service and tools, then run `docker compose run --rm migrate up` before restarting. Check `docker compose run --rm migrate version` for clean version 7. Back up existing data first. A rollback to 6 requeues held events, so review those events before restarting an older publisher.
+
+### Retry settings
+
+The sender retries an ambiguous POST with its original idempotency key. The API does not replay transactions. Each publisher submission uses its own attempt budget, independent of queue redelivery and provider attempts. A lease claim alone costs no publication attempt. A crash after reserving a submission counts conservatively. Previously recorded attempt counts survive upgrades.
+
+- `PUBLISH_MAX_ATTEMPTS=0` keeps retrying. A positive budget holds unresolved outbox events at the limit. Inspect `notification.outbox_events` for `status='held'` and `resolved_at IS NULL`. Changing the limit does not release these rows. Audited replay belongs to Stage 11.
+- Publisher failures and reconnects use `PUBLISH_BACKOFF_*` and `PUBLISH_JITTER_PERCENT`. Worker reconnects use `WORKER_RECONNECT_*`. Both continue reconnecting during infrastructure outages.
+- Each omitted `PUSH_*` or `EMAIL_*` retry setting inherits the corresponding `DELIVERY_*` field. For example, setting only `PUSH_MAX_ATTEMPTS=3` leaves email at six attempts. The first call counts. The delay grows exponentially with positive jitter up to the local cap. Provider minimum waits take precedence.
+- Set the HTTP request deadline plus upstream connect time below the route timeout. Each lease must exceed its send deadline plus the database operation budget. Use matching queue settings on all replicas. Existing queues can reject changed declaration arguments.
+
 ## Publishing and delivery
 
 Start RabbitMQ alongside PostgreSQL with `docker compose up -d --wait postgres rabbitmq`. Set a broker URL or credentials even if the broker will start later. The HTTP API can continue accepting work while PostgreSQL has capacity during a broker outage.
 
-**Use isolated development databases and brokers.** With `APP_ENV=development`, four workers consume queued work by default and record simulated acceptance without contacting recipients. This includes existing pending work. Set `FAKE_PROVIDERS=false` to leave messages queued. Production rejects fake providers and runs only the publisher until real adapters are available.
+**Use isolated development databases and brokers.** Development defaults to four workers simulating acceptance. With both provider flags false, the publisher runs and deliveries stay queued. Production uses this publisher-only mode. Never mix simulated and real consumers on the same queue.
+
+### OneSignal and Mailtrap Sandbox
+
+Review existing pending deliveries before switching modes. Real workers can send queued pushes to devices immediately. Previously accepted fake deliveries stay complete.
+
+1. Use a dedicated OneSignal app. The frontend must request permission, call `OneSignal.login` with the exact `recipient_id` and unlink the user at logout.
+2. In your local `.env`, set `APP_ENV=development`, `FAKE_PROVIDERS=false` and `REAL_PROVIDERS_ENABLED=true`. Fill in `ONESIGNAL_APP_ID`, `ONESIGNAL_API_KEY` (raw app API key), `SMTP_USERNAME` and `SMTP_PASSWORD` (sandbox SMTP credentials). Never commit this file.
+3. For an existing setup, stop the old consumers, rebuild, migrate to schema 7 and recreate the service. Leave PostgreSQL and RabbitMQ running.
+
+```powershell
+docker compose stop notification-service
+docker compose --profile tools build
+docker compose run --rm migrate up
+docker compose up -d --wait notification-service envoy
+```
+
+4. Submit a new notification with a fresh idempotency key, both channels, your test user's ID and a test email address. Check the generic preview on the device and the full message in Mailtrap Sandbox. The sandbox captures email without sending to the recipient. Provider acceptance leaves inbox `read_at` unchanged.
+
+Defaults are 10 push requests per second and one email every 10 seconds across replicas sharing the database. Adjust `ONESIGNAL_RATE_LIMIT_PER_SECOND` and `SMTP_MIN_INTERVAL` for your accounts. Mailtrap uses `sandbox.smtp.mailtrap.io:2525` with mandatory STARTTLS and sender `no-reply@example.com`. Both integrations require development mode. See [push](docs/implementation/stages/09-push.md) and [email](docs/implementation/stages/10-email.md) for failure handling.
+
+### Worker behavior
 
 See [.env.example](.env.example) for settings. Restart to change worker count. Each worker owns one connection and channel with prefetch 1. The default 60s delivery lease covers a 10s push or 30s email call plus persistence. Six attempts include the original send. Uncertain email sends retry automatically and can produce duplicates.
 
@@ -25,7 +63,7 @@ See [Verify creation and inbox access offline](docs/verify-offline.md) for a no-
 Use Docker Compose with Linux containers. Keep `auth-sidecar` and `notification-service` as sibling directories. Run these commands from `notification-service`. Copy [.env.example](.env.example) to `.env` only on a fresh checkout, set `APP_ENV=development` and supply four distinct random dependency passwords. Existing users can remove legacy `JWT_SECRET` and `JWT_ISSUER=pmf-gateway` entries. Old HS256 tokens no longer work.
 
 ```powershell
-docker build -t pmf-auth-sidecar:1.1.0 ../auth-sidecar
+docker build -t pmf-auth-sidecar:1.2.0 ../auth-sidecar
 docker compose --profile tools build
 docker compose run --rm devkeys
 docker compose up -d --wait postgres
@@ -34,7 +72,7 @@ docker compose run --rm migrate up
 docker compose up -d --wait
 ```
 
-**Upgrading an existing development setup** — Rebuild the tools and service. Skip full key generation. Run `docker compose run --rm devkeys --cursor-only` once if `inbox.key` is missing. For a pre-Stage 05 setup missing `mailbox.json`, also run `docker compose run --rm devkeys --mailbox-only`. Keep existing data and credentials. Stage 08 uses schema version 5.
+**Upgrading an existing development setup** — Rebuild the tools and service. Skip full key generation. Run `docker compose run --rm devkeys --cursor-only` once if `inbox.key` is missing. For a pre-Stage 05 setup missing `mailbox.json`, also run `docker compose run --rm devkeys --mailbox-only`. Keep existing data and credentials. Run `docker compose run --rm migrate up` before enabling the providers. Schema 6 adds shared rate limits and schema 7 adds held publications.
 
 Key generation runs **once** and refuses to overwrite existing files. Run it before starting the containers. On native Linux, create a private `.devkeys` directory owned by your user and set `PMF_USER` to your numeric non-root `uid:gid` in `.env` so the tools and runtime can read the bind mounts. Docker Desktop uses the image default `10001:10001`. To rotate development keys, select a fresh `PMF_KEY_DIR`, generate again and recreate both containers. Preserve the original mailbox key ring for stored destinations when changing TLS or JWT keys. Secure the directory locally. Only `devtoken` receives the JWT signing key at issuance time.
 

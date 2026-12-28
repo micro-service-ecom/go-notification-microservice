@@ -4,16 +4,20 @@ import (
 	"context"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"net"
+	"notification-service/internal/config"
 	"time"
 )
 
 // Ping checks connectivity using the supplied deadline.
 func Ping(ctx context.Context, brokerURL string) bool {
+	return Probe(ctx, brokerURL, config.DefaultProbeTimeout)
+}
+func Probe(ctx context.Context, brokerURL string, timeout time.Duration) bool {
 	if brokerURL == "" {
 		return false
 	}
 	// Bound both TCP setup and the authenticated AMQP handshake.
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	var stop func() bool

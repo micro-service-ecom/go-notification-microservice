@@ -18,6 +18,10 @@ The [inbox service](../internal/notification/application/inbox.go) binds paginat
 
 ## Background jobs
 
+In development, [provider configuration](../internal/config/providers.go) selects explicit real delivery or the existing simulation. [Channel routing](../internal/delivery/channels.go) sends the stored external ID and generic preview to OneSignal, or the decrypted address and full plain text to Mailtrap Sandbox. The same provider UUID and original attempt time survive retries. Neither adapter writes inbox state.
+
+[Shared limits](../internal/postgres/limits.go) use one PostgreSQL row per channel. A worker that cannot send yet moves just that delivery to a timed outbox event before claiming an attempt. Each worker checks the shared limit again on wakeup. Retry delays from the provider apply to all replicas sharing the database.
+
 [Publisher](../internal/worker/publisher.go) claims due, unresolved events using short PostgreSQL transactions. The [RabbitMQ adapter](../internal/rabbitmq/jobs.go) sends references only. Routed confirms complete a publication under its lease. A consumer can resolve the event before confirmation is recorded.
 
 [Consumers](../internal/worker/consumer.go) call the [delivery service](../internal/notification/application/deliver.go) with manual acknowledgements. The [store](../internal/postgres/deliveries.go) locks the event and claims one current delivery at a time. Provider calls run outside transactions. An expired attempt is recorded as uncertain on redelivery. Retry creation and the current event change commit together. Acknowledgement follows resolution or deduplicated quarantine. A disconnected worker leaves unfinished work for redelivery. Stage 11 covers missing broker messages and operator replay.

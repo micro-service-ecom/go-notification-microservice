@@ -1,5 +1,27 @@
 # Notification Service test results
 
+## Runtime configuration and publication limits · 2026-12-28
+
+- PASS. Module verification, build, tagged vet and notification unit and architecture coverage took 89.72 s. Go reported 309 passed tests and subtests, 0 failed and 0 skipped, with 60.3% statement coverage. These counts exclude integration and sidecar runs.
+- PASS. [Configuration tests](internal/config/runtime_test.go) cover environment precedence, empty settings, explicit false and zero, overrides, inheritance, retry delays, bad input and quoted secrets. The example documents 104 distinct keys. Compose passed through all 87 synthetic values checked. Remaining fields include native URLs, deployment parameters and credentials. A separate check confirmed the service keeps the provider credentials out of other containers.
+- PASS. Database isolation decoy (19.179 s), isolated integration suite (340.278 s), and focused [publication accounting, channel pacing and worker checks](tests/integration/postgres/providers_test.go) (134.458 s). Stale claims and duplicate reservations were rejected. Held publications survived until rollback to version 6 returned them to pending.
+- PASS. Both modules passed Linux race tests on a fresh snapshot. An earlier race build overlapped a source change and failed to compile. The sidecar build, isolated two-consumer authentication and restart suite and offline browser simulation passed.
+- PASS. The 30 s smoke profile accepted 151 first requests and four replays with zero unexpected responses, overloads, ID mismatches or dropped iterations. HTTP p95 was 62.34 ms versus 1,414 ms in the earlier smoke run. Host workloads differed, so this is not a controlled speed comparison.
+- The first 10/s baseline attempt timed out during warm-up alongside other Docker suites. Cleanup returned an error for one container. A subsequent exact-ID check confirmed that container no longer existed.
+- PASS on rerun. The 10/s baseline accepted 1,200 new notifications and 24 replays with zero unexpected responses, overloads, ID mismatches or dropped iterations. HTTP p95 was 33.70 ms. Delivery p50/p95/p99 was 12.30/21.04/23.16 s. At 116 s there were 165 unresolved events. The queue drained in 17.86 s after load, compared with 68.52 s in the previous baseline. The earlier run had a different workload on the host. Sustained 10/s capacity remains unproven.
+- PASS after rerun. Seven of eight resilience scenarios passed on the initial run (1,184.038 s). Replica failover failed during concurrent testing. The filtered log did not identify the exact cause. A fresh sequential baseline (183.77 s) and replica failover (55.74 s) passed without changing the test thresholds. Crash boundaries, both capacity tests, load, quorum failover, replica failover, broker outage and the Envoy smoke test have all passed.
+- Live OneSignal and Mailtrap submissions were excluded. Higher load, stress and soak profiles need a dedicated test host and a measured sustainable rate. No developer database migrations were run.
+
+## Stages 09 and 10 · OneSignal and Mailtrap Sandbox · 2026-12-28
+
+- PASS. Go build, vet with integration and resilience tags, all unit and architecture tests, and Compose validation with placeholder credentials.
+- PASS. [Provider configuration](internal/config/providers_test.go) rejects mixed modes, missing credentials, unsafe SMTP settings and invalid limits. [OneSignal tests](internal/delivery/onesignal/client_test.go) cover single-user targeting, generic previews, lost responses, duplicate keys, timeout, invalid targets, authentication, throttling, malformed replies and expired keys.
+- PASS. [SMTP tests](internal/delivery/smtp/client_test.go) use a local STARTTLS server. Cases include untrusted certificates, missing TLS, authentication failure, 4xx and 5xx replies, a lost final response, disconnection after acceptance, header injection, dot-stuffing, long Unicode subjects and stable message identity.
+- PASS. Database isolation decoy (11.648 s), PostgreSQL and RabbitMQ integration suite (196.072 s), then [provider pacing](tests/integration/postgres/providers_test.go) and worker rerun (53.320 s). Verified migration 6 and rollback, shared cooldowns, deferred work without consuming attempts, reservation priority, independent outcomes and stable retry identity.
+- PASS. Resilience smoke, crash boundaries and queue capacity (223.367 s) on disposable infrastructure with simulated providers.
+- PASS. Storage capacity, broker outage, replica failover, quorum failover and the 30-second smoke workload (364.323 s combined). The load test used simulated providers.
+- Pending manual verification. No live provider credentials or devices were used. Follow the [development instructions](README.md#onesignal-and-mailtrap-sandbox) for a real OneSignal push and a Mailtrap Sandbox capture.
+
 ## Stage 08 · Persistent inbox · 2026-12-28
 
 - PASS. Go 1.27.4 module verification, build, vet with integration and resilience tags, unit and architecture tests, Linux unit race checks and Compose configuration validation.

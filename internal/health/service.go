@@ -2,12 +2,15 @@ package health
 
 import (
 	"context"
-	"time"
+	"notification-service/internal/config"
 )
 
 // Probe runs both checks under a shared deadline.
 func (checks Checks) Probe(parent context.Context) (bool, bool) {
-	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	if checks.Timeout == 0 {
+		checks.Timeout = config.DefaultProbeTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, checks.Timeout)
 	defer cancel()
 	pg := make(chan bool, 1)
 	go func() { pg <- checks.Postgres(ctx) }()

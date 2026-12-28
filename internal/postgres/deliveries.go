@@ -21,13 +21,19 @@ VALUES ($1,$2,jsonb_build_object('sha256',$1::text)) ON CONFLICT DO NOTHING`, ke
 
 // Next serializes decisions for a job. No database lock spans a provider call.
 func (a *Acceptance) Next(ctx context.Context, e app.Event, lease time.Duration) (*app.Attempt, error) {
+	return a.next(ctx, e, lease, 0, 0)
+}
+
+func (a *Acceptance) next(ctx context.Context, e app.Event, lease, pushInterval, emailInterval time.Duration) (*app.Attempt, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.pool.timeout)
 	defer cancel()
 	var job *app.Attempt
+	var deferred bool
 	err := pgx.BeginFunc(ctx, a.pool.pool, func(tx pgx.Tx) error {
-		var resolved bool
-		err := tx.QueryRow(ctx, `SELECT resolved_at IS NOT NULL FROM notification.outbox_events
-WHERE event_id=$1 AND version=$2 AND notification_id=$3 AND delivery_id IS NOT DISTINCT FROM $4::uuid FOR UPDATE`, e.ID, e.Version, e.Notification, e.Delivery).Scan(&resolved)
+		var resolved, reserved bool
+		err := tx.QueryRow(ctx, `SELECT resolved_at IS NOT NULL, delivery_id IS NOT NULL AND origin_attempt_no IS NULL
+ FROM notification.outbox_events
+ WHERE event_id=$1 AND version=$2 AND notification_id=$3 AND delivery_id IS NOT DISTINCT FROM $4::uuid FOR UPDATE`, e.ID, e.Version, e.Notification, e.Delivery).Scan(&resolved, &reserved)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return app.ErrInvalidJob
 		}
@@ -39,10 +45,12 @@ WHERE event_id=$1 AND version=$2 AND notification_id=$3 AND delivery_id IS NOT D
 		var ciphertext []byte
 		err = tx.QueryRow(ctx, `SELECT d.id::text,d.channel,d.provider_key::text,d.attempt_count,d.status='in_progress',
  coalesce(d.lease_until,d.next_attempt_at,'-infinity')>now(),
- n.recipient_id,n.subject,n.body,d.email_ciphertext
+ n.recipient_id,n.subject,n.body,d.email_ciphertext,
+ CASE WHEN d.attempt_count=0 THEN now() ELSE first_attempt.started_at END
  FROM notification.deliveries d JOIN notification.notifications n ON n.id=d.notification_id
+ LEFT JOIN notification.delivery_attempts first_attempt ON first_attempt.delivery_id=d.id AND first_attempt.attempt_no=1
  WHERE d.current_event_id=$1 AND d.status IN ('pending','retry_wait','in_progress')
- ORDER BY d.channel DESC LIMIT 1 FOR UPDATE OF d`, e.ID).Scan(&x.ID, &x.Channel, &x.Key, &x.Number, &x.Interrupted, &blocked, &x.Recipient, &x.Subject, &x.Body, &ciphertext)
+ ORDER BY d.channel DESC LIMIT 1 FOR UPDATE OF d`, e.ID).Scan(&x.ID, &x.Channel, &x.Key, &x.Number, &x.Interrupted, &blocked, &x.Recipient, &x.Subject, &x.Body, &ciphertext, &x.FirstAttempt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			_, err = tx.Exec(ctx, `UPDATE notification.outbox_events SET resolved_at=now() WHERE event_id=$1`, e.ID)
 			return err
@@ -54,6 +62,16 @@ WHERE event_id=$1 AND version=$2 AND notification_id=$3 AND delivery_id IS NOT D
 			return app.ErrBusy
 		}
 		x.Notification = e.Notification
+		interval := pushInterval
+		if x.Channel == "email" {
+			interval = emailInterval
+		}
+		if !x.Interrupted && interval > 0 {
+			deferred, err = deferIfLimited(ctx, tx, x, interval, reserved)
+			if deferred || err != nil {
+				return err
+			}
+		}
 		// Recover expired claims by fencing the old owner and settling its existing attempt.
 		err = tx.QueryRow(ctx, `UPDATE notification.deliveries SET status='in_progress',
  attempt_count=attempt_count+CASE WHEN status='in_progress' THEN 0 ELSE 1 END,
@@ -75,6 +93,9 @@ WHERE event_id=$1 AND version=$2 AND notification_id=$3 AND delivery_id IS NOT D
 		job = &x
 		return nil
 	})
+	if err == nil && deferred {
+		return nil, app.ErrDeferred
+	}
 	return job, err
 }
 func (a *Acceptance) Complete(ctx context.Context, x app.Attempt, r domain.Result, status string, delay time.Duration) error {
@@ -96,6 +117,13 @@ WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND attempt_cou
 			return errors.New("missing active attempt")
 		}
 		var due *time.Time
+		if r.RetryAfter > 0 {
+			_, err = tx.Exec(ctx, `UPDATE notification.provider_limits
+ SET next_allowed=greatest(next_allowed,clock_timestamp()+$2::bigint*interval '1 microsecond') WHERE channel=$1`, x.Channel, r.RetryAfter.Microseconds())
+			if err != nil {
+				return err
+			}
+		}
 		if status == "retry_wait" {
 			err = tx.QueryRow(ctx, `INSERT INTO notification.outbox_events(event_id,notification_id,delivery_id,origin_attempt_no,available_at)
  VALUES(gen_random_uuid(),$1,$2,$3,now()+$4::bigint*interval '1 microsecond') RETURNING event_id::text,available_at`, x.Notification, x.ID, x.Number, delay.Microseconds()).Scan(&event, &due)

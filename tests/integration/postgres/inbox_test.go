@@ -23,7 +23,7 @@ import (
 
 func TestStage08Inbox(t *testing.T) {
 	c, _, pool, keys := acceptanceFixture(t)
-	c.migrate(t, "version 5", "up")
+	c.migrate(t, "version 7", "up")
 	admin := c.connect(t, "postgres", "postgres")
 	accept := application.Acceptor{Store: postgres.NewAcceptance(pool, keys, 1<<30)}
 	key := make([]byte, 32)

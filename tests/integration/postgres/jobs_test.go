@@ -53,7 +53,7 @@ func TestPublisherWorkers(t *testing.T) {
 	if store.Ready(t.Context()) {
 		t.Fatal("ready before migration")
 	}
-	c.migrate(t, "version 5", "up")
+	c.migrate(t, "version 7", "up")
 	if !store.Ready(t.Context()) {
 		t.Fatal("not ready after migration")
 	}
@@ -103,7 +103,7 @@ func TestPublisherWorkers(t *testing.T) {
 	if err = store.Complete(ctx, *x, domain.Result{Outcome: domain.Accepted}, "accepted", 0); err != nil {
 		t.Fatal(err)
 	}
-	d := application.Deliverer{Store: store, Sender: delivery.Fake{Timeout: "email"}, Limit: 2, Lease: time.Minute, Push: time.Second, Email: time.Millisecond}
+	d := application.Deliverer{Store: store, Sender: delivery.Fake{Timeout: "email"}, PushPolicy: domain.Retry{Attempts: 2, Initial: 5 * time.Second, Max: time.Minute, Factor: 2, Jitter: 20}, EmailPolicy: domain.Retry{Attempts: 2, Initial: 5 * time.Second, Max: time.Minute, Factor: 2, Jitter: 20}, Busy: time.Second, Lease: time.Minute, Push: time.Second, Email: time.Millisecond}
 	body, _ := json.Marshal(e)
 	for range 2 {
 		if err = d.Handle(ctx, body, e.ID); err != nil {
@@ -133,7 +133,7 @@ func TestPublisherWorkers(t *testing.T) {
 	}
 	j.Limit = 2
 	j.Interval = 100 * time.Millisecond
-	j.MaxBackoff = time.Second
+	j.PublishPolicy.Max = time.Second
 	run, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()

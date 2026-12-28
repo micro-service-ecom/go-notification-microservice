@@ -12,8 +12,8 @@ import (
 )
 
 type Pool struct {
-	pool    *pgxpool.Pool
-	timeout time.Duration
+	pool                            *pgxpool.Pool
+	timeout, rollback, storageCheck time.Duration
 }
 
 func Open(ctx context.Context, cfg config.Database) (*Pool, error) {
@@ -43,12 +43,18 @@ func NewPool(cfg config.Database) (*Pool, error) {
 		return nil, errors.New("invalid DATABASE_URL")
 	}
 	settings.MaxConns, settings.MinConns = cfg.MaxConns, cfg.MinConns
-	settings.ConnConfig.ConnectTimeout = cfg.OperationTimeout
+	if cfg.Connect == 0 {
+		cfg.Connect = cfg.OperationTimeout
+	}
+	if cfg.Rollback == 0 {
+		cfg.Rollback = config.DefaultRollbackTimeout
+	}
+	settings.ConnConfig.ConnectTimeout = cfg.Connect
 	pool, err := pgxpool.NewWithConfig(context.Background(), settings)
 	if err != nil {
 		return nil, errors.New("cannot initialize PostgreSQL pool")
 	}
-	return &Pool{pool: pool, timeout: cfg.OperationTimeout}, nil
+	return &Pool{pool: pool, timeout: cfg.OperationTimeout, rollback: cfg.Rollback, storageCheck: cfg.StorageCheck}, nil
 }
 
 func (p *Pool) Close()              { p.pool.Close() }

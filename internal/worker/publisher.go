@@ -41,7 +41,7 @@ func Publish(ctx context.Context, j config.Jobs, store app.Outbox, margin time.D
 		}
 		if ctx.Err() == nil {
 			slog.Warn("publisher reconnecting")
-			wait(ctx, app.Backoff(failures, time.Second, j.MaxBackoff))
+			wait(ctx, j.PublishPolicy.Delay(failures))
 		}
 	}
 }
@@ -58,7 +58,7 @@ func publishBatch(ctx context.Context, j config.Jobs, store app.Outbox, s app.Pu
 	healthy := true
 	cleanup, cancelCleanup := context.WithCancel(context.Background())
 	defer cancelCleanup()
-	stop := context.AfterFunc(ctx, func() { time.AfterFunc(min(margin, 5*time.Second), cancelCleanup) })
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(min(margin, j.Shutdown), cancelCleanup) })
 	defer stop()
 	for _, c := range batch {
 		if c.Expired {
@@ -69,7 +69,16 @@ func publishBatch(ctx context.Context, j config.Jobs, store app.Outbox, s app.Pu
 		}
 		reason := "unstarted"
 		var delay time.Duration
-		if healthy && ctx.Err() == nil && time.Until(deadline) > j.Confirm {
+		if j.PublishPolicy.Attempts > 0 && c.Attempt >= j.PublishPolicy.Attempts {
+			reason = "attempts_exhausted"
+		} else if healthy && ctx.Err() == nil && time.Until(deadline) > j.Confirm {
+			begin, done := context.WithDeadline(ctx, deadline.Add(-j.Confirm))
+			err = store.BeginPublish(begin, c)
+			done()
+			if err != nil {
+				return false
+			}
+			c.Attempt++
 			start := time.Now()
 			send, cancel := context.WithTimeout(ctx, j.Confirm)
 			fault.Point("before_send")
@@ -80,11 +89,17 @@ func publishBatch(ctx context.Context, j config.Jobs, store app.Outbox, s app.Pu
 			cancel()
 			if reason != "" {
 				healthy = false
-				delay = app.Backoff(c.Attempt, time.Second, j.MaxBackoff)
+				delay = j.PublishPolicy.Delay(c.Attempt)
+				if j.PublishPolicy.Attempts > 0 && c.Attempt >= j.PublishPolicy.Attempts {
+					reason = "attempts_exhausted"
+				}
 				slog.Error("publication failed", "reason", reason, "event", c.ID)
 			} else {
 				slog.Debug("publication confirmed", "latency", time.Since(start))
 			}
+		}
+		if reason == "attempts_exhausted" {
+			slog.Error("publication held", "event", c.ID)
 		}
 		save, cancel := context.WithDeadline(cleanup, deadline.Add(margin))
 		err = store.FinishPublish(save, c, reason, delay)

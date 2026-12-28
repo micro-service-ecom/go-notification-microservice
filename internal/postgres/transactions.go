@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -19,7 +18,7 @@ func (p *Pool) WithTx(ctx context.Context, work func(context.Context, pgx.Tx) er
 	}
 	defer func() {
 		// Cancellation of the original request must not skip cleanup.
-		cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), min(time.Second, p.timeout))
+		cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), min(p.rollback, p.timeout))
 		defer done()
 		_ = tx.Rollback(cleanup) // safe after commit, pgx discards failed connections
 	}()

@@ -4,6 +4,8 @@ Start with [Stage 01](stages/01-project-structure.md). Each guide covers one rev
 
 ## Roadmap
 
+Stages 09 and 10 support opt-in [OneSignal and Mailtrap Sandbox delivery](../../README.md#onesignal-and-mailtrap-sandbox). Local tests run without provider credentials.
+
 | Stage | What the team should be able to demonstrate |
 | --- | --- |
 | [01 · Project structure and dependencies](stages/01-project-structure.md) | Keep business rules independent of drivers and transports. |

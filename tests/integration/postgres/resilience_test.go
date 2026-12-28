@@ -55,7 +55,7 @@ func newRig(t *testing.T, n int, profile string) *rig {
 	}
 	c := start(t)
 	c.bootstrap(t, "postgres")
-	c.migrate(t, "version 5", "up")
+	c.migrate(t, "version 7", "up")
 	r := &rig{cluster: c, db: c.connect(t, "postgres", "postgres"), pass: rand.Text(), root: t.TempDir()}
 	routes, err := filepath.Abs("../../../deploy/routes.json")
 	if err != nil {
@@ -151,7 +151,7 @@ func newRig(t *testing.T, n int, profile string) *rig {
 			"-e", "JWT_MAX_LIFETIME=15m",
 			"-e", "JWT_CLOCK_SKEW=30s",
 			"-e", "JWT_MAX_HEADER_BYTES=4096",
-			"-e", "UPSTREAM_URL=https://"+name+":8101", "pmf-auth-sidecar:1.1.0")
+			"-e", "UPSTREAM_URL=https://"+name+":8101", "pmf-auth-sidecar:1.2.0")
 		r.envoys = append(r.envoys, envoy)
 		r.addresses = append(r.addresses, "http://"+c.lab.Port(t, envoy, "8001"))
 		r.live(t, i)

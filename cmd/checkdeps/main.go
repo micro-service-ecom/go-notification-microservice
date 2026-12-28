@@ -25,11 +25,11 @@ func main() {
 	pool.Close()
 	log.Print("PostgreSQL connected")
 
-	conn, err := amqp.DialConfig(broker.URL, amqp.Config{Dial: amqp.DefaultDial(5 * time.Second)})
+	conn, err := amqp.DialConfig(broker.URL, amqp.Config{Heartbeat: broker.Heartbeat, Dial: amqp.DefaultDial(broker.Connect)})
 	if err != nil {
 		log.Fatal("RabbitMQ connection failed, check the connection and credentials")
 	}
-	if err := conn.Close(); err != nil {
+	if err := conn.CloseDeadline(time.Now().Add(broker.Close)); err != nil {
 		log.Fatal("RabbitMQ close failed")
 	}
 	log.Print("RabbitMQ connected")

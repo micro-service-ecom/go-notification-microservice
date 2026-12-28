@@ -1,11 +1,27 @@
 package application
 
 import (
+	"context"
 	"encoding/json"
 	"notification-service/internal/notification/domain"
 	"testing"
 	"time"
 )
+
+type acceptedAtDeadline struct{}
+
+func (acceptedAtDeadline) Send(ctx context.Context, _ SendRequest) domain.Result {
+	<-ctx.Done()
+	return domain.Result{Outcome: domain.Accepted}
+}
+
+func TestConfirmedAcceptanceSurvivesCleanupTimeout(t *testing.T) {
+	d := Deliverer{Sender: acceptedAtDeadline{}, Email: time.Millisecond}
+	r := d.submit(t.Context(), Attempt{SendRequest: SendRequest{Channel: "email"}})
+	if r.Outcome != domain.Accepted {
+		t.Fatal("worker would resubmit accepted email")
+	}
+}
 
 func TestJobIdentity(t *testing.T) {
 	id := "d4011040-46a7-4905-8cc7-1f539c56acb3"
@@ -31,7 +47,7 @@ func TestDeliveryDecisions(t *testing.T) {
 		}
 	}
 	for i, seconds := range []int{5, 10, 20, 40, 60, 60} {
-		d := Backoff(i+1, 5*time.Second, time.Minute)
+		d := (domain.Retry{Initial: 5 * time.Second, Max: time.Minute, Factor: 2, Jitter: 20}).Delay(i + 1)
 		minDelay := time.Duration(seconds) * time.Second
 		if d < minDelay || d > min(minDelay*6/5, time.Minute) {
 			t.Fatal(i, d)

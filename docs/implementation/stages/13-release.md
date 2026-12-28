@@ -54,6 +54,13 @@ Estimate `drain time in seconds = remaining sends / (sustainable sends per secon
 - [ ] If needed, evaluate batched result writes and bounded asynchronous confirms. Preserve per-event lease checks, mandatory returns, confirm correlation and safe retries after disconnects.
 - [ ] Rerun the [load profiles](../../../tests/load/tests.md), crash and failover tests after each change. Record sustainable throughput, delivery percentiles, overloads, dropped iterations and drain time. Require stable backlog at the agreed sustained rate and reconcile every accepted notification.
 
+## TODO before release — Stage 09 OneSignal push verification
+
+- [ ] In Postman, send a [push-only notification](09-push.md) to a test recipient with no subscription. Verify HTTP 202, one inbox item and a terminal push rejection with no retry.
+- [ ] Integrate the OneSignal SDK in the frontend. On a consenting test device, grant push permission and link the signed-in user with `OneSignal.login(recipient_id)`.
+- [ ] Send a new push from Postman with the same recipient and a fresh `Idempotency-Key`. Confirm the device displays the generic preview and tapping it opens the correct inbox item.
+- [ ] Unlink the device on logout. Sign in as a different user and verify a new push to the previous user does not reach that device.
+
 ## Deployment and rollback
 
 1. Deploy additive migrations once. Validate compatibility, credentials, queue declarations and backlog limits. Back up before risky data changes.
@@ -64,7 +71,8 @@ Estimate `drain time in seconds = remaining sends / (sustainable sends per secon
 
 ## Acceptance checks
 
-- [ ] Complete the [Stage 07B publisher throughput TODO](#todo-before-release--stage-07b-publisher-throughput) and link the results.
+- [ ] **Sustained-load testing.** Complete [Stage 07B](#todo-before-release--stage-07b-publisher-throughput) on a dedicated host. Demonstrate stable backlog at the agreed rate and run the 30-minute soak at 80% of measured sustainable throughput. Link latency, backlog and delivery reconciliation results.
+- [ ] **Real-device push testing.** Complete [Stage 09](#todo-before-release--stage-09-onesignal-push-verification) on a subscribed device. Record receipt, generic preview, correct inbox navigation and account isolation after logout. A successful API response alone cannot close this check.
 - [ ] CI, migration rehearsal, integration tests and the failure matrix pass with linked evidence.
 - [ ] Review the [service-to-service mTLS checklist](04a-envoy-sidecar.md#service-to-service-mtls) for each deployed connection. Link identity checks, certificate rotation tests and rollback evidence.
 - [ ] Load reports show agreed percentile latency, error budget, provider quota compliance, drain time and shared database headroom.

@@ -154,10 +154,13 @@ func TestStage02(t *testing.T) {
 		}
 	}
 	c.migrate(t, "no changes", "up")
-	if _, err := c.cli(t.Context(), "postgres", "down", "6"); err == nil {
+	if _, err := c.cli(t.Context(), "postgres", "down", "8"); err == nil {
 		t.Fatal("oversized rollback accepted")
 	}
-	c.migrate(t, "version 5, dirty=false", "version")
+	c.migrate(t, "version 7, dirty=false", "version")
+	c.migrate(t, "version 6", "down")
+	c.migrate(t, "version 5", "down")
+	check(t, admin, "SELECT to_regclass('notification.provider_limits') IS NULL")
 	c.migrate(t, "version 4", "down")
 	reject(t, app, "42501", "SELECT * FROM notification.receipts")
 	reject(t, app, "42501", "UPDATE notification.notifications SET read_at=now()")
@@ -165,11 +168,11 @@ func TestStage02(t *testing.T) {
 	sql(t, owner, `INSERT INTO notification.receipts VALUES ('seed','key',gen_random_uuid(),1,decode(repeat('ff',32),'hex'));
         INSERT INTO notification.notifications(id,recipient_id,source_service,type,subject,body)
         SELECT notification_id,'seed',source_service,'test','subject','body' FROM notification.receipts`)
-	c.migrate(t, "version 5", "up")
+	c.migrate(t, "version 7", "up")
 	check(t, app, "SELECT count(*)=1 FROM notification.notifications")
-	c.migrate(t, "unversioned", "down", "5")
+	c.migrate(t, "unversioned", "down", "7")
 	check(t, admin, "SELECT count(*)=1 FROM pg_tables WHERE schemaname='notification'")
-	c.migrate(t, "version 5", "up")
+	c.migrate(t, "version 7", "up")
 
 	sql(t, admin, "CREATE DATABASE broken")
 	c.bootstrap(t, "broken")

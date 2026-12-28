@@ -9,10 +9,13 @@ import (
 	"time"
 )
 
+const DefaultRollbackTimeout = time.Second
+
 type Database struct {
-	URL                string
-	MaxConns, MinConns int32
-	OperationTimeout   time.Duration
+	URL                             string        // Connection string
+	MaxConns, MinConns              int32         // Pool size limits
+	OperationTimeout                time.Duration // Transaction deadline
+	Connect, Rollback, StorageCheck time.Duration // Connection, rollback and usage check timing
 }
 
 func MigrationURL() (string, error) {
@@ -26,6 +29,9 @@ func LoadDatabase() (Database, error) {
 	if err := loadEnv(); err != nil {
 		return Database{}, err
 	}
+	return databaseSettings()
+}
+func databaseSettings() (Database, error) {
 	dsn, err := runtimeURL()
 	if err != nil {
 		return Database{}, err
@@ -51,10 +57,17 @@ func LoadDatabase() (Database, error) {
 		}
 		cfg.OperationTimeout = timeout
 	}
-	return cfg, nil
+	var e env
+	cfg.Connect = e.duration("DB_CONNECT_TIMEOUT", cfg.OperationTimeout)
+	cfg.Rollback = e.duration("DB_ROLLBACK_TIMEOUT", DefaultRollbackTimeout)
+	cfg.StorageCheck = e.duration("DB_STORAGE_CHECK_INTERVAL", 5*time.Second)
+	return cfg, e.err
 }
 
-type Broker struct{ URL string }
+type Broker struct {
+	Connect, Close, Heartbeat time.Duration // Connection, close and heartbeat deadlines
+	URL                       string        // AMQP connection endpoint
+}
 
 // Dependencies loads both clients for checkdeps without requiring HTTP or JWT settings.
 func Dependencies() (Database, Broker, error) {
@@ -66,7 +79,13 @@ func Dependencies() (Database, Broker, error) {
 		return Database{}, Broker{}, errors.New("invalid RABBITMQ_MANAGEMENT_PORT")
 	}
 	addr, err := brokerURL()
-	return db, Broker{URL: addr}, err
+	if err != nil {
+		return db, Broker{}, err
+	}
+	var e env
+	var j Jobs
+	e.broker(&j)
+	return db, Broker{URL: addr, Connect: j.Connect, Close: j.Close, Heartbeat: j.Heartbeat}, e.err
 }
 
 func runtimeURL() (string, error) {

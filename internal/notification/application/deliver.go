@@ -16,6 +16,7 @@ import (
 
 type SendRequest struct {
 	Channel, Key, Notification, Recipient, Email, Subject, Body string
+	FirstAttempt                                                time.Time
 }
 type Sender interface {
 	Send(context.Context, SendRequest) domain.Result
@@ -29,6 +30,7 @@ type Attempt struct {
 
 var ErrInvalidJob = errors.New("job does not match outbox")
 var ErrBusy = errors.New("delivery leased or scheduled")
+var ErrDeferred = errors.New("channel moved to a later event")
 
 type DeliveryStore interface {
 	CanConsume(context.Context) bool
@@ -37,10 +39,11 @@ type DeliveryStore interface {
 	Quarantine(context.Context, string, string) error
 }
 type Deliverer struct {
-	Store              DeliveryStore
-	Sender             Sender
-	Lease, Push, Email time.Duration
-	Limit              int
+	PushPolicy, EmailPolicy domain.Retry
+	Busy                    time.Duration
+	Store                   DeliveryStore
+	Sender                  Sender
+	Lease, Push, Email      time.Duration
 }
 
 var uuid = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -83,6 +86,9 @@ func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) er
 	for ctx.Err() == nil {
 		started := time.Now()
 		a, err := d.Store.Next(ctx, e, d.Lease)
+		if errors.Is(err, ErrDeferred) {
+			continue // Resolve any remaining channel on this event before ACK.
+		}
 		if errors.Is(err, ErrInvalidJob) {
 			return bad("unknown_or_mismatched_event")
 		}
@@ -90,7 +96,7 @@ func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) er
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(time.Second):
+			case <-time.After(d.Busy):
 				continue
 			}
 		}
@@ -105,10 +111,14 @@ func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) er
 		}
 		fault.Point("delivery_claimed")
 		r := d.submit(ctx, *a)
-		status := r.Status(a.Number, d.Limit)
+		policy := d.PushPolicy
+		if a.Channel == "email" {
+			policy = d.EmailPolicy
+		}
+		status := r.Status(a.Number, policy.Attempts)
 		var delay time.Duration
 		if status == "retry_wait" {
-			delay = max(r.RetryAfter, Backoff(a.Number, 5*time.Second, time.Minute))
+			delay = max(r.RetryAfter, policy.Delay(a.Number))
 		}
 		if err = d.Store.Complete(ctx, *a, r, status, delay); err != nil {
 			return err
@@ -120,7 +130,7 @@ func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) er
 			fault.Point("between")
 		}
 		if status == "exhausted" || status == "held" {
-			slog.Error("delivery needs review", "delivery", a.ID, "status", status)
+			slog.Error("delivery needs review", "delivery", a.ID, "channel", a.Channel, "status", status, "reason", r.Code)
 		}
 	}
 	return ctx.Err()
@@ -141,7 +151,7 @@ func (d Deliverer) submit(ctx context.Context, a Attempt) domain.Result {
 	fault.Point("before_provider")
 	r := d.Sender.Send(call, a.SendRequest)
 	fault.Point("accepted")
-	if call.Err() != nil {
+	if call.Err() != nil && r.Outcome == "" {
 		return domain.Result{Outcome: domain.Uncertain, Code: "timeout"}
 	}
 	return r

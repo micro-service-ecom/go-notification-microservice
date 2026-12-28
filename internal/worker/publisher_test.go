@@ -4,9 +4,12 @@ import (
 	"context"
 	"notification-service/internal/config"
 	app "notification-service/internal/notification/application"
+	"notification-service/internal/testkit"
 	"testing"
 	"time"
 )
+
+func (f *fakeOutbox) BeginPublish(context.Context, app.Claim) error { return nil }
 
 type fakeOutbox struct {
 	saved []string
@@ -31,7 +34,20 @@ type publishFunc func() string
 
 func (f publishFunc) Publish(context.Context, app.Event) string { return f() }
 func TestBatchRecovery(t *testing.T) {
-	j := config.Jobs{Confirm: time.Second, Lease: time.Minute, MaxBackoff: time.Minute, Stale: time.Minute}
+	testkit.Clean()
+	j, err := config.LoadJobs(config.Config{Development: true, Readiness: config.Readiness{RabbitMQURL: "amqp://localhost/"}}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("hold at budget without sending", func(t *testing.T) {
+		limited := j
+		limited.PublishPolicy.Attempts = 1
+		store := new(fakeOutbox)
+		publishBatch(t.Context(), limited, store, publishFunc(func() string { t.Fatal("sent past cap"); return "" }), time.Second)
+		if len(store.saved) != 2 || store.saved[0] != "attempts_exhausted" {
+			t.Fatal(store.saved)
+		}
+	})
 	t.Run("shutdown releases unstarted jobs", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
