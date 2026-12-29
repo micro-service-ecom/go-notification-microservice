@@ -36,6 +36,7 @@ func Run(ctx context.Context, runtime config.Runtime) error {
 	}
 	defer pool.Close()
 	store := postgres.NewAcceptance(pool, keys, settings.Budget)
+	store.Replay = jobs.Replay
 	checks := health.Checks{Timeout: runtime.Health.Probe, Postgres: store.Ready, RabbitMQ: func(ctx context.Context) bool { return rabbitmq.Probe(ctx, jobs.URL, runtime.Health.Broker) }}
 	run, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -53,7 +54,7 @@ func Run(ctx context.Context, runtime config.Runtime) error {
 			}
 		}
 	})
-	d := application.Deliverer{Store: store, Lease: jobs.Delivery, Push: jobs.Push, Email: jobs.Email, Busy: jobs.Busy, PushPolicy: jobs.PushPolicy, EmailPolicy: jobs.EmailPolicy}
+	d := application.Deliverer{Store: store, Replay: jobs.Replay, Lease: jobs.Delivery, Push: jobs.Push, Email: jobs.Email, Busy: jobs.Busy, PushPolicy: jobs.PushPolicy, EmailPolicy: jobs.EmailPolicy}
 	if jobs.Fake {
 		slog.Warn("development workers simulate provider acceptance", "workers", jobs.Workers)
 		d.Sender = delivery.Fake{}
@@ -63,6 +64,13 @@ func Run(ctx context.Context, runtime config.Runtime) error {
 		slog.Warn("workers send real OneSignal pushes and Mailtrap sandbox email", "workers", jobs.Workers)
 	}
 	if d.Sender != nil {
+		recovery := application.Recovery{Store: store, Policy: jobs.Recovery, Delivery: d}
+		if jobs.Recovery.Enabled {
+			wg.Go(func() { worker.Recover(run, jobs, recovery) })
+		}
+		if jobs.Recovery.DLQ {
+			wg.Go(func() { worker.DeadLetters(run, jobs, recovery) })
+		}
 		for range jobs.Workers {
 			wg.Go(func() { worker.Consume(run, jobs, d) })
 		}

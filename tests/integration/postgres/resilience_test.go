@@ -55,7 +55,7 @@ func newRig(t *testing.T, n int, profile string) *rig {
 	}
 	c := start(t)
 	c.bootstrap(t, "postgres")
-	c.migrate(t, "version 7", "up")
+	c.migrate(t, "version 8", "up")
 	r := &rig{cluster: c, db: c.connect(t, "postgres", "postgres"), pass: rand.Text(), root: t.TempDir()}
 	routes, err := filepath.Abs("../../../deploy/routes.json")
 	if err != nil {

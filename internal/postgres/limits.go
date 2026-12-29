@@ -26,7 +26,7 @@ func (p PacedDeliveries) CanConsume(ctx context.Context) bool {
 }
 
 func (p PacedDeliveries) Next(ctx context.Context, e app.Event, lease time.Duration) (*app.Attempt, error) {
-	return p.next(ctx, e, lease, p.PushInterval, p.EmailInterval)
+	return p.next(ctx, e, lease, p.PushInterval, p.EmailInterval, false)
 }
 
 // Serialize admission, never network I/O. Space queued wakeups apart and
@@ -52,8 +52,9 @@ func deferIfLimited(ctx context.Context, tx pgx.Tx, x app.Attempt, interval time
 	}
 	// Move just this channel to a scoped event without starting an attempt.
 	_, err = tx.Exec(ctx, `WITH deferred AS (
- INSERT INTO notification.outbox_events(event_id,notification_id,delivery_id,available_at)
- VALUES(gen_random_uuid(),$1,$2,$3) RETURNING event_id,available_at)
+ INSERT INTO notification.outbox_events(event_id,notification_id,delivery_id,available_at,recovery_count,recovered_at)
+ SELECT gen_random_uuid(),$1,$2,$3,e.recovery_count,e.recovered_at FROM notification.outbox_events e
+ JOIN notification.deliveries d ON d.current_event_id=e.event_id WHERE d.id=$2 RETURNING event_id,available_at)
  UPDATE notification.deliveries SET current_event_id=deferred.event_id,
  status='retry_wait',next_attempt_at=deferred.available_at,updated_at=now()
  FROM deferred WHERE id=$2`, x.Notification, x.ID, slot)

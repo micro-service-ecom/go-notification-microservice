@@ -17,7 +17,7 @@ Track gateway attempts, publication attempts and provider attempts separately. A
 
 ## Retry schedule
 
-Use the animation’s proposed starting policy of **six total attempts**, including the first call, for gateway and retryable provider requests. After failure number `n`, compute `base = min(60s, 5s × 2^(n-1))`. Add random jitter up to 20% of the base and cap the local wait at 60 seconds. Apply a valid `Retry-After` as a minimum even when longer than 60 seconds. Provider-specific minimum delays take precedence.
+The default is **six total provider attempts**, including the first call. After failure number `n`, compute `base = min(60s, 5s × 2^(n-1))`. Add random jitter up to 20% of the base and cap the local wait at 60 seconds. Apply a valid `Retry-After` as a minimum even when longer than 60 seconds. Provider-specific minimum delays take precedence.
 
 | Failed attempt | Local delay before next attempt |
 | --- | --- |
@@ -30,32 +30,53 @@ Use the animation’s proposed starting policy of **six total attempts**, includ
 
 Persist the chosen due time once. Avoid sleeping in a consumer or an immediate NACK loop. For broker-wide outages, reconnect with capped jitter and retain unpublished rows until service resumes. Escalate repeated routing failures for investigation. Permanent content failures require correction. Broken credentials pause the affected adapter.
 
-## Implementation sequence and files
+## Recovery settings
 
-1. `internal/notification/application/retry.go` classifies outcomes using injectable time and randomness. Check maximum age, provider key validity and attempt budget before scheduling.
-2. `internal/postgres/retry.go` atomically records the failed attempt, changes delivery state to `retry_wait` and inserts one scoped outbox event. Enforce a unique retry origin. Commit before consumer ACK.
-3. `internal/worker/recovery.go` runs bounded periodic scans in the existing publisher loop. Claim expired publication leases, identify interrupted sends and find confirmed jobs with no resolution beyond the expected backlog window.
-4. For abandoned sends, check live ownership and stored attempts. Treat unknown provider results according to stages 09 and 10. For missing progress, lock and recheck the event, avoid active leases, completed work and existing follow-ups, then reschedule once with a cooldown. Rate-limit reconciliation during a real queue backlog.
-5. Store malformed or unsupported jobs in PostgreSQL quarantine with a safe reason, timestamp and unique event ID or digest. Restrict raw evidence and retention. ACK only after committing the record. If storage is unavailable, pause intake and recover through broker redelivery.
-6. Plan an operator-only replay command with a read-only preview. Require an authorized operator, reason and unique action ID. Verify the fault is fixed, content is still valid and the channel is eligible. Write the audit record and new scoped event in one transaction. Preserve prior attempts and grant an explicit new budget. Never silently reset successful channels.
+Use the [environment template](../../../.env.example) and recreate affected containers after changes. Run migration 8 before restarting. The following defaults apply to workers with a configured sender.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `PUSH_REPLAY_MAX_AGE`, `EMAIL_REPLAY_MAX_AGE` | `24h` each | Check retries and manual replay from receipt acceptance. A delayed first submission remains eligible. |
+| `PUSH_IDEMPOTENCY_WINDOW` | `696h` | Also check push retries from the first provider attempt. The earlier deadline wins. |
+| `EMAIL_RETRY_UNCERTAIN` | `true` | Retry uncertain SMTP attempts despite duplicate risk. False holds them for review. |
+| `RECOVERY_ENABLED` | `true` | Scan expired sends and missing published jobs. |
+| `RECOVERY_SCAN_INTERVAL`, `RECOVERY_IDLE_THRESHOLD` | `60s`, `5m` | Wait between scans and require this much inactivity for a confirmed job. |
+| `RECOVERY_BATCH_SIZE` | `50` | Bound each scan. |
+| `RECOVERY_COOLDOWN` | `5m` | Minimum spacing between recoveries of the same work. |
+| `DLQ_AUTO_REPLAY_ENABLED` | `true` | Consume the dead-letter queue independently of periodic scans. |
+| `RECOVERY_MAX_ATTEMPTS` | `3` | Shared budget for dead letters and missing jobs. Hold unresolved work after the last recovery fails. |
+| `REPLAY_ADDITIONAL_ATTEMPTS` | `3` | Grant this many new provider calls per manual approval. |
+| `REPLAY_DATABASE_URL` | Required for CLI | Individual PostgreSQL login with `notification_operator` membership. |
+
+The external gateway owns `GATEWAY_REPLAY_MAX_AGE=720h` from first submission. The notification service retains matching receipt lookups indefinitely. A matching POST returns the original notification ID without scheduling another send.
+
+## How recovery works
+
+1. The publisher reclaims expired publication leases. The [recovery worker](../../../internal/notification/application/recovery.go) settles interrupted sends as uncertain under their existing attempt numbers. A stale worker cannot overwrite a new lease.
+2. The scanner checks for a connected consumer and an empty ready queue before replacing idle jobs. If the broker is unavailable or backlogged, it still settles expired attempts. The [storage adapter](../../../internal/postgres/recovery.go) locks each event and rechecks current deliveries, recent progress, due times and active leases.
+3. Each eligible channel receives a new scoped event. Its recovery count and cooldown survive provider pacing and restarts. The old event resolves in the same transaction. Duplicate dead letters and late deliveries of the old event cannot trigger another submission. Provider attempts have a separate budget.
+4. The dead-letter consumer validates the envelope and database references. Invalid jobs enter quarantine with a digest and safe reason. Storage failures leave work unacknowledged. Quarantine has no automatic purge. Operators can inspect, resolve and manually remove records.
+5. Investigate `recovery_exhausted`, `replay_expired`, held publications and growing quarantine counts. Check broker routing, provider availability and credentials. Follow the [operator instructions](../../../README.md#operator-replay) after fixing the cause. Review unexpected recovery bursts before increasing limits.
 
 ## Replay eligibility
 
-For `held` or `exhausted` work, require a locked recheck of both state and identity. After approval, move the delivery to `retry_wait`, set its due time and update `current_event_id` to the new scoped event in the same transaction. Keep lifetime attempt numbers increasing. Store the granted additional attempts in the audit record. For `rejected` content, require a corrected request with a fresh caller key. An `accepted` delivery is never eligible for replay.
+The CLI previews `held` or `exhausted` deliveries and channels blocked by a held publication. Execution locks and rechecks the event, delivery and expiry before granting attempts. After approval, move the delivery to `retry_wait`, set its due time and update `current_event_id` to the new scoped event in the same transaction. Keep lifetime attempt numbers increasing. Store the granted additional attempts in the audit record. For `rejected` content, require a corrected request with a fresh caller key. An `accepted` delivery is never eligible for replay.
 
-An expired lease on `in_progress` work does not prove that submission failed. Recover it as an interrupted attempt. If a safe retry cannot be established, move it to `held` with the evidence an operator needs. Resolving a quarantined envelope requires validating its schema and references again before returning it to the queue.
+An expired lease on `in_progress` work does not prove that submission failed. Recover it as an interrupted attempt. If a safe retry cannot be established, move it to `held` with the evidence an operator needs. Quarantine stores a digest. To recover corrected content, submit a validated request through normal acceptance. Resolving a record never republishes its raw envelope.
 
 ## Incident examples and acceptance checks
 
 - [ ] Shared database failure before the first gateway write leaves retry responsibility with the original caller. A gateway row already committed survives the same outage.
-- [ ] A lost response after API commit produces the same notification ID on replay. Changed content conflicts and stops automatic retries.
-- [ ] Test deterministic delay boundaries, a 120-second provider minimum, exhaustion, restart before due time and concurrent recovery scans.
-- [ ] Simulate a missing confirmed job, repeated poison messages and expired claims. Every accepted channel is terminal, actively owned or recoverable from durable state.
-- [ ] Fail the retry transaction and quarantine write. Verify no premature ACK. Repeat one replay action twice and verify one new job.
-- [ ] Verify expired OneSignal keys require review and uncertain SMTP attempts preserve the operator’s duplicate-risk decision.
+- [x] A lost response after API commit produces the same notification ID on replay. Changed content returns HTTP 409.
+- [x] Check deterministic delay boundaries, a 120-second provider minimum, exhaustion, stored due times and concurrent recovery scans.
+- [x] Simulate a missing confirmed job, repeated poison messages and expired claims. Every accepted channel is terminal, actively owned or recoverable from durable state.
+- [x] Fail the retry transaction and quarantine write. Verify no premature ACK. Repeat one replay action twice and verify one new job.
+- [x] Verify expired OneSignal keys require review and uncertain SMTP attempts preserve the operator’s duplicate-risk decision.
 
-## Decisions for review
+See the [test results](../../../test.md) for the isolated broker outage and database checks.
 
-Agree on retry budgets per channel, maximum replay age, approval rights, quarantine retention and how long a confirmed job may be idle. Align the gateway policy with its owning team. Measure retry bursts during a staged outage before setting production values.
+## Rollout
+
+Back up the database and inspect existing dead letters. Follow the [upgrade instructions](../../../README.md#configuration) to bootstrap operator privileges and migrate. Test changes to thresholds under an isolated outage before deploying them. Watch held deliveries and the age of unresolved events after restart.
 
 **Next stage** [12 · Observability and graceful shutdown](12-operations.md)

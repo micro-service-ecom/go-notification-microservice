@@ -10,8 +10,24 @@ import (
 )
 
 func Consume(ctx context.Context, j config.Jobs, d app.Deliverer) {
+	consumeQueue(ctx, j, rabbitmq.Queue, d.Store.CanConsume, d.Handle)
+}
+
+func Recover(ctx context.Context, j config.Jobs, r app.Recovery) {
+	for wait(ctx, j.Recovery.Interval) {
+		if err := r.Scan(ctx, rabbitmq.QueueQuiet(ctx, j)); err != nil && ctx.Err() == nil {
+			slog.Warn("recovery scan failed")
+		}
+	}
+}
+
+func DeadLetters(ctx context.Context, j config.Jobs, r app.Recovery) {
+	consumeQueue(ctx, j, rabbitmq.DeadQueue, r.Store.CanConsume, r.Handle)
+}
+
+func consumeQueue(ctx context.Context, j config.Jobs, queue string, ready func(context.Context) bool, handle func(context.Context, []byte, string) error) {
 	for failures := 1; ctx.Err() == nil; failures++ {
-		if !d.Store.CanConsume(ctx) {
+		if !ready(ctx) {
 			slog.Warn("consumer waiting for writable storage")
 			wait(ctx, j.Reconnect.Delay(failures))
 			continue
@@ -19,7 +35,7 @@ func Consume(ctx context.Context, j config.Jobs, d app.Deliverer) {
 		session, err := rabbitmq.Open(ctx, j, false)
 		if err == nil {
 			stop := session.InterruptOnCancel(ctx)
-			messages, err := session.Consume(ctx)
+			messages, err := session.ConsumeQueue(ctx, queue)
 			if err == nil {
 			loop:
 				for ctx.Err() == nil {
@@ -31,7 +47,7 @@ func Consume(ctx context.Context, j config.Jobs, d app.Deliverer) {
 							break loop
 						}
 						fault.Point("received")
-						if err = d.Handle(ctx, m.Body, m.MessageId); err != nil {
+						if err = handle(ctx, m.Body, m.MessageId); err != nil {
 							break loop
 						}
 						fault.Point("resolved")
@@ -46,7 +62,7 @@ func Consume(ctx context.Context, j config.Jobs, d app.Deliverer) {
 			session.Close()
 		}
 		if ctx.Err() == nil {
-			slog.Warn("consumer reconnecting")
+			slog.Warn("consumer reconnecting", "queue", queue)
 			wait(ctx, j.Reconnect.Delay(failures))
 		}
 	}

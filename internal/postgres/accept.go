@@ -9,9 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"notification-service/internal/mailbox"
 	"notification-service/internal/notification/application"
+	"notification-service/internal/notification/domain"
 )
 
 type Acceptance struct {
+	Replay  domain.ReplayPolicy
 	pool    *Pool
 	keys    *mailbox.Keys
 	limit   int64
@@ -28,7 +30,7 @@ func NewAcceptance(p *Pool, keys *mailbox.Keys, budget int64) *Acceptance {
 // and TOAST. This is a soft budget, independent of host disk alarms.
 func (a *Acceptance) space(ctx context.Context) (bool, error) {
 	a.mu.Lock()
-	if time.Since(a.checked)<a.pool.storageCheck {
+	if time.Since(a.checked) < a.pool.storageCheck {
 		full := a.full
 		a.mu.Unlock()
 		return !full, nil
@@ -57,7 +59,7 @@ func (a *Acceptance) Ready(ctx context.Context) bool {
  AND NOT pg_is_in_recovery()
  AND (SELECT count(*)=4 AND bool_and(has_table_privilege(oid,'INSERT') AND has_table_privilege(oid,'SELECT'))
  FROM pg_class WHERE relnamespace='notification'::regnamespace AND relname IN ('receipts','notifications','deliveries','outbox_events'))
- AND NOT EXISTS (SELECT r.fingerprint_version,n.metadata,d.email_ciphertext,e.origin_attempt_no
+ AND NOT EXISTS (SELECT r.fingerprint_version,n.metadata,d.email_ciphertext,e.origin_attempt_no,e.recovery_count,d.replay_limit
  FROM notification.receipts r, notification.notifications n, notification.deliveries d, notification.outbox_events e WHERE false)`).Scan(&ready)
 	return err == nil && ready
 }

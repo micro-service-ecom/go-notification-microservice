@@ -13,6 +13,18 @@ CREATE ROLE notification_migrator LOGIN PASSWORD :'migrator_password';
 CREATE ROLE notification_runtime LOGIN PASSWORD :'runtime_password';
 \endif
 
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='notification_operator') THEN
+        CREATE ROLE notification_operator NOLOGIN;
+    END IF;
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname='notification_operator'
+        AND (rolcanlogin OR rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls))
+        OR pg_has_role('notification_runtime','notification_operator','MEMBER') THEN
+        RAISE EXCEPTION 'Unsafe notification operator privileges';
+    END IF;
+END $$;
+
 CREATE SCHEMA IF NOT EXISTS notification AUTHORIZATION notification_migrator;
 DO $$
 BEGIN

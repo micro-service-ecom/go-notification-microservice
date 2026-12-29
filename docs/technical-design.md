@@ -84,7 +84,7 @@ The [inbox](../internal/notification/application/inbox.go) returns newest items 
 | `receipts`, `notifications` | One receipt per sender and key, with inbox content and read state |
 | `deliveries`, `outbox_events` | One delivery per channel, a shared initial job and channel-specific retries |
 | `delivery_attempts`, `provider_limits` | Attempt history and rate limits shared across replicas |
-| `quarantine`, `replay_audit` | Invalid jobs and a reserved audit trail for planned replay |
+| `quarantine`, `replay_audit` | Quarantined job digests and operator replay history |
 
 - **[Acceptance](../internal/postgres/accept.go).** Retry timeouts with the same sender, key and payload. Matching requests return the original ID. Changed content returns 409.
 - **Delivery.** Publishers lease due events. Workers check current state before sending and acknowledge after resolution or quarantine. Each channel gets six attempts by default with backoff and jitter. A lost provider reply can cause duplicate email.
@@ -96,10 +96,10 @@ The API defaults to 64 concurrent handlers, 64 KiB per request body and a five-s
 
 `/health/live` checks the process. `/health/ready` returns 503 when draining, when PostgreSQL cannot accept writes or when schema usage reaches 90% of its configured budget. A broker outage alone leaves readiness at 200. Pending work stays in PostgreSQL.
 
-Monitor overdue events, held or exhausted deliveries, quarantine and the dead-letter queue. Use `X-Request-ID` to trace an HTTP attempt. Automated replay remains [planned](implementation/stages/11-recovery.md).
+Monitor overdue events, held or exhausted deliveries, quarantine and the dead-letter queue. Use `X-Request-ID` to trace an HTTP attempt. [Recovery](implementation/stages/11-recovery.md) reconciles expired leases and idle publications. Valid dead letters and missing jobs share a durable budget. An operator can grant additional attempts to one eligible channel through the replay CLI.
 
 ## Deployment and verification
 
-Apply [schema version 7](../README.md#notification-migrations) before starting replicas. Share cursor and mailbox keys across replicas. Keep simulated and real consumers on separate queues. Review pending jobs before enabling [development providers](../README.md#onesignal-and-mailtrap-sandbox).
+Apply [schema version 8](../README.md#notification-migrations) before starting replicas. Share cursor and mailbox keys across replicas. Keep simulated and real consumers on separate queues. Review pending jobs before enabling [development providers](../README.md#onesignal-and-mailtrap-sandbox).
 
 [Isolated tests](testing.md) cover permissions, duplicate requests, inbox ownership, worker recovery and provider limits. See [test results](../test.md) and the [request walkthrough](request-walkthrough.md).

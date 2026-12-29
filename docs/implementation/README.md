@@ -89,7 +89,7 @@ Each API replica pairs one Go application process with one Envoy sidecar. Surviv
 2. When implementation is requested, deliver just that stage with its tests. Capture the test outputs, performance observations and unresolved risks in the change review.
 3. Mark a stage complete only when its acceptance checks pass. Update the affected contracts and tests whenever a later stage changes an earlier decision.
 
-**Decisions still open** include production JWT keys and identity mapping, operational record retention, expected peak traffic, provider credentials, SMTP duplicate tolerance and recovery targets. Each guide identifies when those decisions matter. Numeric limits in these guides are proposals for testing unless already agreed.
+**Decisions still open** include production JWT keys and identity mapping, operational record retention, expected peak traffic, provider credentials and production recovery targets. Each guide identifies when those decisions matter. Numeric limits in these guides are proposals for testing unless already agreed.
 
 
 Stage reviews follow the [development rules](../../AGENTS.md) and include updated [test results](../../test.md).

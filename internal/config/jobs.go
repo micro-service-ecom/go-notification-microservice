@@ -7,6 +7,8 @@ import (
 )
 
 type Jobs struct {
+	Replay                    domain.ReplayPolicy
+	Recovery                  domain.Recovery
 	URL                       string // Broker endpoint
 	Fake                      bool   // Simulate providers in development
 	Replicas, Capacity, Limit int    // Queue members, size and redelivery limit
@@ -38,6 +40,8 @@ func LoadJobs(cfg Config, dbTimeout time.Duration) (Jobs, error) {
 	e.publisher(&j)
 	e.worker(&j)
 	e.delivery(&j)
+	j.Replay = e.replay()
+	j.Recovery = e.recovery()
 	if e.err != nil {
 		return j, e.err
 	}

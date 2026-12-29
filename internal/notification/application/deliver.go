@@ -24,7 +24,8 @@ type Sender interface {
 type Attempt struct {
 	SendRequest
 	ID, Token               string
-	Number                  int
+	Number, ReplayLimit     int
+	Deadline                time.Time
 	Interrupted, Unreadable bool
 }
 
@@ -40,6 +41,7 @@ type DeliveryStore interface {
 }
 type Deliverer struct {
 	PushPolicy, EmailPolicy domain.Retry
+	Replay                  domain.ReplayPolicy
 	Busy                    time.Duration
 	Store                   DeliveryStore
 	Sender                  Sender
@@ -111,26 +113,8 @@ func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) er
 		}
 		fault.Point("delivery_claimed")
 		r := d.submit(ctx, *a)
-		policy := d.PushPolicy
-		if a.Channel == "email" {
-			policy = d.EmailPolicy
-		}
-		status := r.Status(a.Number, policy.Attempts)
-		var delay time.Duration
-		if status == "retry_wait" {
-			delay = max(r.RetryAfter, policy.Delay(a.Number))
-		}
-		if err = d.Store.Complete(ctx, *a, r, status, delay); err != nil {
+		if err = d.finish(ctx, *a, r); err != nil {
 			return err
-		}
-		if status == "retry_wait" {
-			fault.Point("retry")
-		}
-		if a.Channel == "push" {
-			fault.Point("between")
-		}
-		if status == "exhausted" || status == "held" {
-			slog.Error("delivery needs review", "delivery", a.ID, "channel", a.Channel, "status", status, "reason", r.Code)
 		}
 	}
 	return ctx.Err()
@@ -155,4 +139,41 @@ func (d Deliverer) submit(ctx context.Context, a Attempt) domain.Result {
 		return domain.Result{Outcome: domain.Uncertain, Code: "timeout"}
 	}
 	return r
+}
+
+// Interrupted attempts already have a durable attempt number. Never send them again directly.
+func (d Deliverer) Interrupted(ctx context.Context, a Attempt) error {
+	return d.finish(ctx, a, domain.Result{Outcome: domain.Uncertain, Code: "interrupted"})
+}
+
+func (d Deliverer) finish(ctx context.Context, a Attempt, r domain.Result) error {
+	policy := d.PushPolicy
+	if a.Channel == "email" {
+		policy = d.EmailPolicy
+		if r.Outcome == domain.Uncertain && d.Replay.HoldUncertainEmail {
+			r.Hold = true
+		}
+	}
+	limit := policy.Attempts
+	if a.ReplayLimit > 0 {
+		limit = a.ReplayLimit
+	}
+	status := r.Status(a.Number, limit)
+	var delay time.Duration
+	if status == "retry_wait" {
+		delay = max(r.RetryAfter, policy.Delay(a.Number))
+	}
+	if err := d.Store.Complete(ctx, a, r, status, delay); err != nil {
+		return err
+	}
+	if status == "retry_wait" {
+		fault.Point("retry")
+	}
+	if a.Channel == "push" {
+		fault.Point("between")
+	}
+	if status == "exhausted" || status == "held" {
+		slog.Error("delivery needs review", "delivery", a.ID, "channel", a.Channel, "status", status, "reason", r.Code)
+	}
+	return nil
 }

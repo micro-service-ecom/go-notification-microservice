@@ -1,5 +1,14 @@
 # Notification Service test results
 
+## Stage 11 recovery | 2026-12-29
+
+- PASS. `go test -count=1 ./...`, `go vet -tags=integration ./...` and `go build ./...`. Unit coverage includes retry delay bounds, the earlier push deadline, uncertain SMTP policy, CLI validation, environment overrides and quarantine storage failures.
+- PASS. The disposable database isolation check ran first. The isolation and migration checks passed together in 162.809 s, including rollback and restore. The remaining PostgreSQL and RabbitMQ integration suite passed in 267.942 s with `-skip '^TestDatabaseIsolation$'`.
+- PASS. The final focused run covered the publisher, broker dead letters and provider pacing. The new rollback test initially used an invalid fixture key. After correcting the key, `TestRecovery` passed in 16.421 s, including the forced retry insert failure, live publication lease, expired retries, operator grants and duplicate actions.
+- PASS. `TestBrokerOutage` ran with isolated Docker resources and simulated providers in 208.283 s. After outages of 60 s and 5 s, the cumulative receipt counts reached 239 and 261 in 55.77 s and 33.69 s after restart. Both channels completed with no duplicate provider submissions.
+- PASS. A Compose configuration check with dummy values verified the recovery override and isolated operator credentials. The Docker tools image built successfully.
+- The external gateway and live providers were outside this verification. Keep the 30-day gateway window in the gateway configuration.
+
 ## Technical design verification · 2026-12-28
 
 - PASS. Unit and architecture tests passed with `go test -p 1 -count=1 ./...` after a retry with Go build cache access.

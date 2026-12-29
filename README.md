@@ -14,16 +14,39 @@ The [example environment](.env.example) describes each setting. Local runs load 
 
 Compose forwards application overrides only to the containers that use them. Port mappings, container key paths, the local queue layout and Docker shutdown grace belong to the deployment. Native connection URL overrides are for runs outside Compose. Recreate affected containers after changing environment values. Rebuild after changing Go defaults. Avoid printing resolved Compose configuration with real credentials.
 
-For an upgrade, build `pmf-auth-sidecar:1.2.0` from the sibling checkout and update any older `SIDECAR_IMAGE` pin. Stop previous publishers, rebuild the service and tools, then run `docker compose run --rm migrate up` before restarting. Check `docker compose run --rm migrate version` for clean version 7. Back up existing data first. A rollback to 6 requeues held events, so review those events before restarting an older publisher.
+For an upgrade, build `pmf-auth-sidecar:1.2.0` from the sibling checkout and update any older `SIDECAR_IMAGE` pin. Back up existing data, stop old workers and publishers, then rebuild the service and tools. Run `docker compose run --rm bootstrap` to provision the operator role, followed by `docker compose run --rm migrate up`. Verify clean version 8 with `docker compose run --rm migrate version` before restarting. Rolling back to 7 drops recovery counters and manual attempt limits. A rollback to 6 requeues held events, so review those events before restarting an older publisher.
 
 ### Retry settings
 
 The sender retries an ambiguous POST with its original idempotency key. The API does not replay transactions. Each publisher submission uses its own attempt budget, independent of queue redelivery and provider attempts. A lease claim alone costs no publication attempt. A crash after reserving a submission counts conservatively. Previously recorded attempt counts survive upgrades.
 
-- `PUBLISH_MAX_ATTEMPTS=0` keeps retrying. A positive budget holds unresolved outbox events at the limit. Inspect `notification.outbox_events` for `status='held'` and `resolved_at IS NULL`. Changing the limit does not release these rows. Audited replay belongs to Stage 11.
+- `PUBLISH_MAX_ATTEMPTS=0` keeps retrying. A positive budget holds unresolved outbox events at the limit. Inspect `notification.outbox_events` for `status='held'` and `resolved_at IS NULL`. Changing the limit does not release these rows. Use [operator replay](#operator-replay) for each affected channel.
 - Publisher failures and reconnects use `PUBLISH_BACKOFF_*` and `PUBLISH_JITTER_PERCENT`. Worker reconnects use `WORKER_RECONNECT_*`. Both continue reconnecting during infrastructure outages.
 - Each omitted `PUSH_*` or `EMAIL_*` retry setting inherits the corresponding `DELIVERY_*` field. For example, setting only `PUSH_MAX_ATTEMPTS=3` leaves email at six attempts. The first call counts. The delay grows exponentially with positive jitter up to the local cap. Provider minimum waits take precedence.
 - Set the HTTP request deadline plus upstream connect time below the route timeout. Each lease must exceed its send deadline plus the database operation budget. Use matching queue settings on all replicas. Existing queues can reject changed declaration arguments.
+
+## Operator replay
+
+Read the [Stage 11 recovery guide](docs/implementation/stages/11-recovery.md) before enabling recovery on an existing queue. Workers scan every minute and check confirmed jobs after five minutes without progress. Review the existing dead-letter queue before startup. Set `DLQ_AUTO_REPLAY_ENABLED=false` and `RECOVERY_ENABLED=false` to pause both recovery paths. Normal publishing and delivery continue.
+
+After bootstrap and migration 8, have the database administrator grant `notification_operator` to each approved individual login. Use `GRANT notification_operator TO incident_alex` for an existing account named `incident_alex`. Revoke membership when access ends. The group can read replay metadata and execute scoped database functions. The runtime has no operator privileges.
+
+Set `REPLAY_DATABASE_URL` privately for the CLI. Use host `postgres` and port 5432 inside Compose or the mapped endpoint for native `go run ./cmd/replay`. Use the same replay settings as the service. Keep credentials out of source control. Verify the underlying fault is fixed and the notification remains appropriate.
+
+```sh
+docker compose run --rm replay preview --delivery-id "$DELIVERY_ID"
+docker compose run --rm replay execute --delivery-id "$DELIVERY_ID" --preview-event "$EVENT_ID" --action-id "$ACTION_ID" --reason "SMTP configuration corrected" --confirm
+```
+
+Copy the event and action IDs from an eligible preview. The confirmation approves the displayed delivery and its additional attempt budget. Repeat the identical command if the result is uncertain. Inspect `notification.replay_audit` by action ID. A new approval requires a fresh preview. Accepted channels are final. Submit corrected rejected content with a fresh caller key.
+
+Find quarantine digests in `notification.quarantine.dedup_key`. Inspect the reason and validate any corrected request through normal acceptance. Resolving a record marks the investigation complete. Removal requires a resolved record and deletes it permanently. Neither operation sends a message.
+
+```sh
+docker compose run --rm replay inspect --key "$DIGEST"
+docker compose run --rm replay resolve --key "$DIGEST" --reason "Producer fixed" --confirm
+docker compose run --rm replay remove --key "$DIGEST" --reason "Investigation closed" --confirm
+```
 
 ## Publishing and delivery
 
@@ -54,7 +77,7 @@ Defaults are 10 push requests per second and one email every 10 seconds across r
 
 See [.env.example](.env.example) for settings. Restart to change worker count. Each worker owns one connection and channel with prefetch 1. The default 60s delivery lease covers a 10s push or 30s email call plus persistence. Six attempts include the original send. Uncertain email sends retry automatically and can produce duplicates.
 
-The publisher declares durable quorum queues `notification.delivery.v1` and `notification.delivery.v1.dlq`. Compose uses one broker. Native production requests three replicas and requires a suitably sized cluster. Coordinate queue argument changes with the broker operator before restarting, since incompatible declarations fail. Inspect broker logs on repeated reconnects. At roughly 100,000 queued jobs RabbitMQ rejects new publications and PostgreSQL retains the work. Check stale publication warnings, exhausted or held deliveries, quarantine and the dead-letter queue. Automatic dead-letter replay is deferred to Stage 11.
+The publisher declares durable quorum queues `notification.delivery.v1` and `notification.delivery.v1.dlq`. Compose uses one broker. Native production requests three replicas and requires a suitably sized cluster. Coordinate queue argument changes with the broker operator before restarting, since incompatible declarations fail. Inspect broker logs on repeated reconnects. At roughly 100,000 queued jobs RabbitMQ rejects new publications and PostgreSQL retains the work. Check stale publication warnings, exhausted or held deliveries, quarantine and the dead-letter queue. Valid dead letters and missing jobs share three automatic recovery attempts per event. Malformed messages stay in PostgreSQL quarantine until an operator removes them.
 
 See [test isolation](docs/testing.md) and [Stage 07A](docs/implementation/stages/07a-resilience.md) for disposable test environments. The local development commands below use your configured data.
 
@@ -154,7 +177,7 @@ PostgreSQL uses `127.0.0.1:5433/pmf_master_db`. RabbitMQ uses `127.0.0.1:5673` w
 
 ### Notification migrations
 
-The bootstrap service uses the local PostgreSQL administrator `pmf` to run [roles.sql](migrations/bootstrap/roles.sql) on new or existing volumes. This creates the schema and two login roles. Rerunning bootstrap checks existing ownership and leaves existing passwords unchanged. For managed databases, provision equivalent roles with the database administrator.
+The bootstrap service uses the local PostgreSQL administrator `pmf` to run [roles.sql](migrations/bootstrap/roles.sql) on new or existing volumes. This creates the schema, two login roles and the non-login `notification_operator` group. Rerunning bootstrap checks existing ownership and leaves existing passwords unchanged. For managed databases, provision equivalent roles with the database administrator.
 
 | Command | Effect |
 | --- | --- |

@@ -90,9 +90,12 @@ func (s *Session) InterruptOnCancel(ctx context.Context) func() bool {
 }
 func (s *Session) Closed() <-chan *amqp.Error { return s.closed }
 func (s *Session) Consume(ctx context.Context) (<-chan amqp.Delivery, error) {
+	return s.ConsumeQueue(ctx, Queue)
+}
+func (s *Session) ConsumeQueue(ctx context.Context, queue string) (<-chan amqp.Delivery, error) {
 	stop := context.AfterFunc(ctx, func() { s.socket.Close() })
 	defer stop()
-	return s.ch.Consume(Queue, "", false, false, false, false, nil)
+	return s.ch.Consume(queue, "", false, false, false, false, nil)
 }
 
 // Only one publication may be outstanding. Discard the session on any failure.
@@ -140,4 +143,18 @@ func (s *Session) confirm(ctx context.Context, seq uint64, id string) string {
 			return ""
 		}
 	}
+}
+
+func QueueQuiet(ctx context.Context, j config.Jobs) bool {
+	ctx, cancel := context.WithTimeout(ctx, j.Connect)
+	defer cancel()
+	s, err := Open(ctx, j, false)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	stop := s.InterruptOnCancel(ctx)
+	defer stop()
+	q, err := s.ch.QueueInspect(Queue)
+	return err == nil && q.Messages == 0 && q.Consumers > 0
 }

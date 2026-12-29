@@ -61,6 +61,22 @@ Estimate `drain time in seconds = remaining sends / (sustainable sends per secon
 - [ ] Send a new push from Postman with the same recipient and a fresh `Idempotency-Key`. Confirm the device displays the generic preview and tapping it opens the correct inbox item.
 - [ ] Unlink the device on logout. Sign in as a different user and verify a new push to the previous user does not reach that device.
 
+## TODO before release — External gateway recovery
+
+- [ ] Use the actual gateway in an isolated environment. Interrupt database access before the first gateway write and again after its outbox row commits. Verify the caller retries the first request and the gateway resumes the committed request after restart.
+- [ ] Drop the HTTP response after the notification API commits. Verify the gateway retries with the original caller, key and payload, saves the same notification ID and closes its outbox row. Confirm one receipt and one inbox item.
+- [ ] Use aged fixtures to verify the gateway stops replay after 30 days from first submission. Confirm matching receipt lookups still return the original ID.
+
+## TODO before release — Live SMTP delivery
+
+- [ ] Once the [Stage 10 relay](10-email.md) supports live delivery, send a unique test message through the intended relay using dedicated credentials and a consenting test recipient.
+- [ ] Verify the sender, recipient, subject and body in the recipient’s mailbox. Link redacted evidence of relay acceptance and mailbox receipt. Mailtrap Sandbox capture alone cannot close this check.
+
+## TODO before release — Production-scale recovery
+
+- [ ] In an isolated environment, run the agreed peak traffic and replica count with simulated providers. Interrupt RabbitMQ and one provider in separate runs. Keep traffic flowing during recovery.
+- [ ] Record peak backlog, oldest job age, retry rate and drain time. Compare results with the [capacity targets](#capacity-review). Verify [Stage 11](11-recovery.md) recovery limits hold under load, reconcile every accepted delivery and investigate duplicate submissions.
+
 ## Deployment and rollback
 
 1. Deploy additive migrations once. Validate compatibility, credentials, queue declarations and backlog limits. Back up before risky data changes.
@@ -73,6 +89,9 @@ Estimate `drain time in seconds = remaining sends / (sustainable sends per secon
 
 - [ ] **Sustained-load testing.** Complete [Stage 07B](#todo-before-release--stage-07b-publisher-throughput) on a dedicated host. Demonstrate stable backlog at the agreed rate and run the 30-minute soak at 80% of measured sustainable throughput. Link latency, backlog and delivery reconciliation results.
 - [ ] **Real-device push testing.** Complete [Stage 09](#todo-before-release--stage-09-onesignal-push-verification) on a subscribed device. Record receipt, generic preview, correct inbox navigation and account isolation after logout. A successful API response alone cannot close this check.
+- [ ] Link [external gateway recovery](#todo-before-release--external-gateway-recovery) results showing retry ownership, receipt identity and replay expiry.
+- [ ] Link [live SMTP delivery](#todo-before-release--live-smtp-delivery) evidence from the relay and recipient mailbox.
+- [ ] Link the [production-scale recovery](#todo-before-release--production-scale-recovery) report showing recovery within agreed limits and delivery reconciliation.
 - [ ] CI, migration rehearsal, integration tests and the failure matrix pass with linked evidence.
 - [ ] Review the [service-to-service mTLS checklist](04a-envoy-sidecar.md#service-to-service-mtls) for each deployed connection. Link identity checks, certificate rotation tests and rollback evidence.
 - [ ] Load reports show agreed percentile latency, error budget, provider quota compliance, drain time and shared database headroom.

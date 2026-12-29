@@ -18,12 +18,13 @@ Run `go test -count=1 -v -tags=integration ./tests/integration/postgres/...` fro
 | --- | --- | --- |
 | Bootstrap | Create a separate gateway schema, then provision the notification roles twice. | Both runs succeed. The migration version starts as unversioned. |
 | Concurrent upgrades | Run two upgrades at once and then run a third. | Both concurrent commands succeed. The third reports no changes. |
-| Oversized rollback | Request eight rollback steps when only seven exist. | The command fails. The database stays at clean version 7. |
+| Oversized rollback | Request nine rollback steps when only eight exist. | The command fails. The database stays at clean version 8. |
+| Recovery | Race scans, process duplicate dead letters, expire leases, preview and repeat an operator action. | Each eligible channel gets one follow-up. Budgets survive replacements and stale attempts stay held. |
 | Publisher rollback | Roll back from version 7 to 6. | Held publications become pending and retain their attempt count. |
 | Provider rollback | Roll back from version 6 to version 5. | The provider limits table is removed. |
 | Single rollback | Roll back from version 5 to version 4. | The runtime role loses receipt read access and notification update access. |
 | Upgrade with data | Roll back two more steps, insert one receipt and inbox item at version 2, then upgrade. | Version 7 retains the inbox item. |
-| Full rollback | Roll back all seven steps and upgrade again. | Only the migration history table remains before the new upgrade. Version 7 installs again. |
+| Full rollback | Roll back all eight steps and upgrade again. | Only the migration history table remains before the new upgrade. Version 8 installs again. |
 | Failed migration | Pre-create a conflicting table in a separate database and attempt the upgrade twice. | Both runs report dirty version 1. The receipts table is absent and the gateway sentinel stays unchanged. |
 | Gateway isolation | Try to read the gateway outbox and update its migration history as each notification role. | Both roles receive permission errors. The gateway version and outbox IDs remain 42 and 11. |
 | Runtime restrictions | Try to create or alter tables, read migration history, delete inbox rows, change outbox delivery IDs or change provider keys. | Each operation fails with insufficient privileges. |

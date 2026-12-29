@@ -53,7 +53,7 @@ func TestPublisherWorkers(t *testing.T) {
 	if store.Ready(t.Context()) {
 		t.Fatal("ready before migration")
 	}
-	c.migrate(t, "version 7", "up")
+	c.migrate(t, "version 8", "up")
 	if !store.Ready(t.Context()) {
 		t.Fatal("not ready after migration")
 	}
@@ -230,6 +230,32 @@ func TestPublisherWorkers(t *testing.T) {
 					}
 					if bound.Err() != nil {
 						t.Fatal("no dead letter")
+					}
+					job := post("dead-recovery")
+					sql(t, admin, `UPDATE notification.outbox_events SET status='published',published_at=now() WHERE event_id=$1`, job.ID)
+					payload, _ := json.Marshal(job)
+					for range 2 {
+						if err := ch.PublishWithContext(bound, "", rabbitmq.DeadQueue, false, false, amqp.Publishing{Body: payload, MessageId: job.ID}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					deadCtx, stopDead := context.WithCancel(bound)
+					wg.Go(func() {
+						worker.DeadLetters(deadCtx, j, application.Recovery{Store: store, Policy: j.Recovery, Delivery: d})
+					})
+					for bound.Err() == nil {
+						if err := admin.QueryRow(ctx, "SELECT count(*) FROM notification.outbox_events WHERE notification_id=$1 AND recovery_count=1", job.Notification).Scan(&count); err != nil {
+							t.Fatal(err)
+						}
+						if count == 2 {
+							break
+						}
+						time.Sleep(50 * time.Millisecond)
+					}
+					stopDead()
+					wg.Wait()
+					if count != 2 {
+						t.Fatal("DLQ recovery did not schedule both channels", count)
 					}
 					if _, err = ch.QueueDelete(rabbitmq.Queue, false, false, false); err != nil {
 						t.Fatal(err)

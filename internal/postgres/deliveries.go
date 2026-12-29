@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/jackc/pgx/v5"
+	"log/slog"
 	"notification-service/internal/fault"
 	app "notification-service/internal/notification/application"
 	"notification-service/internal/notification/domain"
@@ -21,10 +22,10 @@ VALUES ($1,$2,jsonb_build_object('sha256',$1::text)) ON CONFLICT DO NOTHING`, ke
 
 // Next serializes decisions for a job. No database lock spans a provider call.
 func (a *Acceptance) Next(ctx context.Context, e app.Event, lease time.Duration) (*app.Attempt, error) {
-	return a.next(ctx, e, lease, 0, 0)
+	return a.next(ctx, e, lease, 0, 0, false)
 }
 
-func (a *Acceptance) next(ctx context.Context, e app.Event, lease, pushInterval, emailInterval time.Duration) (*app.Attempt, error) {
+func (a *Acceptance) next(ctx context.Context, e app.Event, lease, pushInterval, emailInterval time.Duration, interruptedOnly bool) (*app.Attempt, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.pool.timeout)
 	defer cancel()
 	var job *app.Attempt
@@ -43,15 +44,20 @@ func (a *Acceptance) next(ctx context.Context, e app.Event, lease, pushInterval,
 		var x app.Attempt
 		var blocked bool
 		var ciphertext []byte
+		var accepted, now time.Time
 		err = tx.QueryRow(ctx, `SELECT d.id::text,d.channel,d.provider_key::text,d.attempt_count,d.status='in_progress',
  coalesce(d.lease_until,d.next_attempt_at,'-infinity')>now(),
- n.recipient_id,n.subject,n.body,d.email_ciphertext,
+ n.recipient_id,n.subject,n.body,d.email_ciphertext,r.accepted_at,clock_timestamp(),coalesce(d.replay_limit,0),
  CASE WHEN d.attempt_count=0 THEN now() ELSE first_attempt.started_at END
  FROM notification.deliveries d JOIN notification.notifications n ON n.id=d.notification_id
+ JOIN notification.receipts r ON r.notification_id=d.notification_id
  LEFT JOIN notification.delivery_attempts first_attempt ON first_attempt.delivery_id=d.id AND first_attempt.attempt_no=1
- WHERE d.current_event_id=$1 AND d.status IN ('pending','retry_wait','in_progress')
- ORDER BY d.channel DESC LIMIT 1 FOR UPDATE OF d`, e.ID).Scan(&x.ID, &x.Channel, &x.Key, &x.Number, &x.Interrupted, &blocked, &x.Recipient, &x.Subject, &x.Body, &ciphertext, &x.FirstAttempt)
+ WHERE d.current_event_id=$1 AND (NOT $2 OR (d.status='in_progress' AND d.lease_until<=now())) AND d.status IN ('pending','retry_wait','in_progress')
+ ORDER BY d.channel DESC LIMIT 1 FOR UPDATE OF d`, e.ID, interruptedOnly).Scan(&x.ID, &x.Channel, &x.Key, &x.Number, &x.Interrupted, &blocked, &x.Recipient, &x.Subject, &x.Body, &ciphertext, &accepted, &now, &x.ReplayLimit, &x.FirstAttempt)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if interruptedOnly {
+				return nil
+			}
 			_, err = tx.Exec(ctx, `UPDATE notification.outbox_events SET resolved_at=now() WHERE event_id=$1`, e.ID)
 			return err
 		}
@@ -62,6 +68,13 @@ func (a *Acceptance) next(ctx context.Context, e app.Event, lease, pushInterval,
 			return app.ErrBusy
 		}
 		x.Notification = e.Notification
+		x.Deadline = a.Replay.Deadline(x.Channel, accepted, x.FirstAttempt)
+		if !x.Interrupted && (x.Number > 0 || x.ReplayLimit > 0) && !x.Deadline.IsZero() && !now.Before(x.Deadline) {
+			deferred = true
+			slog.Warn("replay expired", "delivery", x.ID)
+			_, err = tx.Exec(ctx, `UPDATE notification.deliveries SET status='held',last_error_code='replay_expired',next_attempt_at=NULL,updated_at=now() WHERE id=$1`, x.ID)
+			return err
+		}
 		interval := pushInterval
 		if x.Channel == "email" {
 			interval = emailInterval
@@ -124,6 +137,17 @@ WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND attempt_cou
 				return err
 			}
 		}
+		if status == "retry_wait" && !x.Deadline.IsZero() {
+			var expired bool
+			if err := tx.QueryRow(ctx, `SELECT now()+$1::bigint*interval '1 microsecond'>=$2::timestamptz`, delay.Microseconds(), x.Deadline).Scan(&expired); err != nil {
+				return err
+			}
+			if expired {
+				status = "held"
+				r.Code = "replay_expired"
+				slog.Warn("retry would exceed replay age", "delivery", x.ID)
+			}
+		}
 		if status == "retry_wait" {
 			err = tx.QueryRow(ctx, `INSERT INTO notification.outbox_events(event_id,notification_id,delivery_id,origin_attempt_no,available_at)
  VALUES(gen_random_uuid(),$1,$2,$3,now()+$4::bigint*interval '1 microsecond') RETURNING event_id::text,available_at`, x.Notification, x.ID, x.Number, delay.Microseconds()).Scan(&event, &due)
@@ -150,6 +174,6 @@ func (a *Acceptance) CanConsume(ctx context.Context) bool {
 	defer cancel()
 	var writable bool
 	err := a.pool.pool.QueryRow(ctx, `SELECT NOT pg_is_in_recovery() AND NOT current_setting('transaction_read_only')::boolean
- AND NOT EXISTS(SELECT FROM notification.delivery_attempts, notification.quarantine WHERE false)`).Scan(&writable)
+ AND NOT EXISTS(SELECT d.replay_limit,e.recovery_count FROM notification.delivery_attempts, notification.quarantine, notification.deliveries d, notification.outbox_events e WHERE false)`).Scan(&writable)
 	return err == nil && writable
 }

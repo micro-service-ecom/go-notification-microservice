@@ -15,7 +15,7 @@ import (
 
 func TestProviderPacingAndRetryIdentity(t *testing.T) {
 	c, _, pool, keys := acceptanceFixture(t)
-	c.migrate(t, "version 7", "up")
+	c.migrate(t, "version 8", "up")
 	db := c.connect(t, "postgres", "postgres")
 	ctx := t.Context()
 	store := postgres.NewAcceptance(pool, keys, 1<<30)
@@ -95,7 +95,7 @@ func TestProviderPacingAndRetryIdentity(t *testing.T) {
 
 func TestPublicationAttemptAccounting(t *testing.T) {
 	c, _, pool, keys := acceptanceFixture(t)
-	c.migrate(t, "version 7", "up")
+	c.migrate(t, "version 8", "up")
 	db := c.connect(t, "postgres", "postgres")
 	ctx := t.Context()
 	accept := app.Acceptor{Store: postgres.NewAcceptance(pool, keys, 1<<30)}
@@ -131,6 +131,7 @@ func TestPublicationAttemptAccounting(t *testing.T) {
 	if rows, err := pool.ClaimEvents(ctx, 1, time.Minute); err != nil || len(rows) != 0 {
 		t.Fatal("held job reclaimed", err)
 	}
+	c.migrate(t, "version 7", "down")
 	c.migrate(t, "version 6", "down")
 	check(t, db, "SELECT status='pending' AND attempt_count=1 FROM notification.outbox_events WHERE notification_id=$1", id)
 }
