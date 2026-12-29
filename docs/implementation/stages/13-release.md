@@ -1,6 +1,6 @@
 # 13 · Integration testing and deployment
 
-[All stages](../README.md) · [Previous](12-operations.md) · [Release review](../README.md#review-process)
+[All stages](../README.md) · [Previous](12g-operations-verification.md) · [Release review](../README.md#review-process)
 
 **Goal** — Establish that the release survives failures, protects user data and meets an agreed workload. This review requires the contracts, provider tests, recovery behavior and operational controls from stages 01–12.
 
@@ -97,6 +97,7 @@ Estimate `drain time in seconds = remaining sends / (sustainable sends per secon
 - [ ] Load reports show agreed percentile latency, error budget, provider quota compliance, drain time and shared database headroom.
 - [ ] Demonstrate backup restoration, rolling replacement and rollback without losing committed notifications or repeating completed channels.
 - [ ] Owners approve the operational runbook, duplicate risks, release thresholds and remaining limitations.
+- [ ] Review [Stage 12G evidence](12g-operations-verification.md#release-evidence) for trace completeness, data access, telemetry loss, alert routing, retention cost and bounded shutdown.
 
 ## Decisions for review
 

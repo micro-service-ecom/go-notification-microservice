@@ -23,6 +23,13 @@ Stages 09 and 10 support opt-in [OneSignal and Mailtrap Sandbox delivery](../../
 | [10 · SMTP email](stages/10-email.md) | Submit one message and handle an uncertain reply. |
 | [11 · Retries, backoff and recovery](stages/11-recovery.md) | Bound retries and replay failed work safely. |
 | [12 · Observability and graceful shutdown](stages/12-operations.md) | Detect bottlenecks and drain in-flight work. |
+| ↳ [12A · Central monitoring infrastructure](stages/12a-central-monitoring.md) | Deploy Prometheus, Tempo, Loki, Grafana and central ingestion with private access. |
+| ↳ [12B · Per-server telemetry collection](stages/12b-server-collector.md) | Identify each application host and forward its telemetry through one local agent. |
+| ↳ [12C · Notification service instrumentation](stages/12c-service-instrumentation.md) | Measure HTTP, database, outbox, worker, provider and recovery operations. |
+| ↳ [12D · Distributed tracing](stages/12d-distributed-tracing.md) | Carry trace context through Envoy, the outbox, RabbitMQ and retries. |
+| ↳ [12E · Grafana dashboards](stages/12e-grafana-dashboards.md) | Move from fleet metrics to a host, request trace and related logs. |
+| ↳ [12F · Alerts, health and graceful shutdown](stages/12f-alerts-shutdown.md) | Detect stalled work, route alerts and drain replicas within one deadline. |
+| ↳ [12G · Operations verification](stages/12g-operations-verification.md) | Verify cross-host behavior, fault tolerance, privacy and monitoring costs. |
 | [13 · Integration testing and deployment](stages/13-release.md) | Prove recovery and scale before rollout. |
 
 **Revisit when the first service or gateway connects** — [Service-to-service mTLS checklist](stages/04a-envoy-sidecar.md#service-to-service-mtls). Today only the connection from Envoy to the Notification API uses mutual TLS.
