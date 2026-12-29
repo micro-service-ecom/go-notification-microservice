@@ -1,6 +1,6 @@
 # 12E · Grafana dashboards
 
-[All stages](../README.md) · [Stage 12](12-operations.md) · [Previous](12d-distributed-tracing.md) · [Next](12f-alerts-shutdown.md)
+[All stages](../README.md) · [Stage 12](12-operations.md) · [Previous](12d-distributed-tracing.md) · [Next](12f-alerts.md)
 
 **Goal** — Let an operator start with a fleet-wide symptom, isolate a host or service and follow the affected request through its background work from one Grafana login.
 
@@ -48,4 +48,4 @@ Open the proposed local Grafana at `http://127.0.0.1:3000` after [12A](12a-centr
 
 **Decisions for review** — Agree on dashboard maintainers, refresh intervals, permitted search fields and the default operational time range. Keep the prior dashboard bundle for rollback.
 
-**Next phase** [12F · Alerts, health and graceful shutdown](12f-alerts-shutdown.md)
+**Next phase** [12F · Monitoring alerts](12f-alerts.md)

@@ -1,6 +1,6 @@
 # 12G · Operations verification
 
-[All stages](../README.md) · [Stage 12](12-operations.md) · [Previous](12f-alerts-shutdown.md) · [Next](13-release.md)
+[All stages](../README.md) · [Stage 12](12-operations.md) · [Previous](12f-alerts.md) · [Next](13-release.md)
 
 **Goal** — Prove that operators can locate a failed request across hosts, that collection failures have bounded impact and that a replica can exit without abandoning a committed obligation. Record measurements for the release review.
 
@@ -14,7 +14,7 @@ Do not use project environment files, developer endpoints, existing volumes, pro
 
 ## Existing baseline
 
-Run from the notification service root. Stop on the first failure. These checks cover the current service. New Stage 12 fixtures must add monitoring assertions separately.
+Run from the notification service root. Stop on the first failure. Repeat the [Stage 12 health and shutdown checks](12-operations.md#acceptance-checks) with monitoring enabled. Include a blocked exporter and verify the local agent stays available for the final bounded flush.
 
 ```powershell
 go test -count=1 ./...

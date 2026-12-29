@@ -79,4 +79,4 @@ See the [test results](../../../test.md) for the isolated broker outage and data
 
 Back up the database and inspect existing dead letters. Follow the [upgrade instructions](../../../README.md#configuration) to bootstrap operator privileges and migrate. Test changes to thresholds under an isolated outage before deploying them. Watch held deliveries and the age of unresolved events after restart.
 
-**Next stage** [12 · Observability and graceful shutdown](12-operations.md)
+**Next stage** [12 · Health checks and graceful shutdown](12-operations.md)
