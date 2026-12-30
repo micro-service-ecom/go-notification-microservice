@@ -4,7 +4,7 @@
 
 **Goal** — Detect stalled work and safely drain one notification replica before adding centralized monitoring.
 
-**Status** — Planned. The service already has request IDs, structured HTTP logs, dependency probes and HTTP draining. Complete the following work with local state, existing logs and isolated tests. No collector, Grafana instance or other microservice is required.
+**Status** — Implemented for a single Go process per replica. The [test report](../../../test.md) records isolated verification. Central monitoring starts in 12A.
 
 ## Health behavior
 
@@ -18,42 +18,47 @@ Preserve the [existing health routes](../../../internal/transport/http/handlers.
 | Notification budget reached | 200 | 503 | Reject new creates. Preserve safe receipt replay and inbox reads where routing permits. |
 | Draining | 200 while listening | 503 | Remove the replica from rotation and reject new work. |
 
-In [the health service](../../../internal/health/service.go), share one refresh across concurrent readiness requests. Start with a proposed one-second cache lifetime. Keep the cache lifetime separate from `HEALTH_PROBE_TIMEOUT` and `RABBITMQ_PROBE_TIMEOUT`. Bound every caller's wait, including when a dependency stalls. Check the drain flag before reading the cache and again before returning a result. A cached success must never override draining or bypass the acceptance transaction's storage checks.
+The [readiness cache](../../../internal/health/service.go) shares a refresh across concurrent requests on each replica. It stores successes and failures for `HEALTH_CACHE_TTL` (1s) after completion. PostgreSQL and RabbitMQ run concurrently within `HEALTH_PROBE_TIMEOUT` (3s). The broker also has its own `RABBITMQ_PROBE_TIMEOUT` (3s). A cancelled caller can leave independently. A blocked probe holds its slot until it exits, so later refreshes report that dependency down without accumulating goroutines. Draining cancels the refresh and overrides cached results. The acceptance transaction always checks storage.
 
 ## Background progress
 
-Track each enabled loop in memory. Record when it last checked for work, when it last completed work and whether it is connected or waiting for a dependency. Log state changes with bounded reasons. Keep internal details out of public health responses.
+The [supervisor](../../../internal/supervisor/supervisor.go) runs one goroutine per enabled component with a separate [progress tracker](../../../internal/health/tracker.go). Each tracker records generation, operation deadline, heartbeat, success, failure, connection state and retry timing. Inspect `docker compose logs -f notification-service` on each host. Health routes expose no component details.
 
 | Component | Evidence of progress | When to investigate |
 | --- | --- | --- |
 | [Publisher](../../../internal/worker/publisher.go) | Polls, claims, broker confirms and persisted outcomes | Due events age without progress, or polling stops. |
 | [Consumers](../../../internal/worker/consumer.go) | Active versus configured consumers, completed jobs and ACKs | No active consumer, or pending work outlasts the expected processing window. |
 | Recovery scanner and dead-letter consumer | Last scan, resolved events and quarantine writes | An enabled loop stops or eligible work remains unresolved. |
+| Outbox monitor | Completed stale-event checks | Checks fail or an overdue event warning persists. |
 
-An empty queue with a connected consumer is healthy. Distinguish idle, disabled, draining and stalled loops. Account for retry backoff, provider deadlines and lease duration before declaring a stall. Keep liveness and write readiness independent of these signals. [12C](12c-service-instrumentation.md) will export the same state and [12F](12f-alerts.md) will use it for alerts.
+Component names are `publisher`, `worker-1` through the configured worker count, `recovery`, `dead-letter` and `outbox-monitor`. A connected consumer checking an empty queue is idle. Disabled loops stay off. Database and broker errors use normal retry paths. These states do not change liveness or gate writes independently of storage readiness.
+
+- The watchdog checks every second. An operation gets its expected duration plus 5s tolerance, including scheduled waits and provider timeouts. Only the loop reports progress.
+- On `stalled`, cancel the affected run and interrupt its I/O. After 5s without exit, log `stuck`. Never launch a second copy while the original is running. If it stays frozen, replace the replica using the procedure below.
+- A panic, unexpected exit or cancelled stall restarts only the exited loop. Backoff starts at 1s, doubles, adds up to 20% jitter and caps at 60s. Each component permits five restarts in a rolling five-minute window, then waits at least five minutes. Shutdown interrupts retries. Logs omit panic values.
+- [12C](12c-service-instrumentation.md) will export telemetry and [12F](12f-alerts.md) will alert on it. See [.env.example](../../../.env.example) for current settings.
 
 ## Shutdown and scaling procedure
 
-The [entry point](../../../main.go) already handles termination signals. [Bootstrap](../../../internal/bootstrap/application.go) currently shares cancellation across the HTTP server and workers. [RabbitMQ sessions](../../../internal/rabbitmq/jobs.go) can close sockets on cancellation. Separate stopping intake from cancelling active work so final confirms, result writes and ACKs still have live connections.
+[Bootstrap](../../../internal/bootstrap/application.go) binds the TLS listener before starting any background work. A bind or TLS error releases acquired resources. The [shutdown coordinator](../../../internal/bootstrap/shutdown.go) uses one absolute deadline, including time spent waiting for HTTP and database cleanup.
 
-1. Give bootstrap one absolute deadline below the deployment grace period. Account for readiness propagation, in-flight work, dependency shutdown and final logging. Current defaults include a 15-second container grace period, a 10-second HTTP timeout and a 5-second publisher cleanup limit. Cap each phase by remaining time and reserve time for final cleanup. Validate the budget against provider deadlines and leases.
-2. On SIGTERM, interrupt or partial startup failure, mark draining immediately. Stop new publisher claims, recovery scans and consumer deliveries. Allow a bounded interval for the load balancer to observe 503 before closing the listener. Keep Envoy available for existing connections.
-3. Drain `internal/transport/http/server.go`, active publish confirms and already-started provider attempts concurrently. Allow transactions to settle. Release unstarted claims safely. Track active goroutines and bound waits including dependency close operations.
-4. Persist each valid outcome or retry obligation before ACK. On timeout interrupt blocked I/O, close consumer channels with unfinished jobs unacknowledged and leave unresolved leases for recovery. Record interrupted submissions as uncertain where applicable. Never infer provider rejection from a timeout.
-5. Close broker sessions and database resources after their users finish or reach the forced deadline. Flush logs within the remaining budget. Repeated signals must not start duplicate cleanup.
-6. For a rolling update, start replacement capacity first and verify readiness and worker progress. Drain one old replica at a time. Pause or roll back when error rate rises or backlog no longer drains.
+1. Start replacement capacity first. Check readiness and worker progress, keep Envoy available and drain one old replica at a time. Pause the rollout if errors rise or the backlog stops draining.
+2. On SIGTERM or interrupt, fail readiness and stop intake, scans and restarts. Keep the listener open for `DRAIN_PROPAGATION_DELAY` (2s). Then allow up to `HTTP_SHUTDOWN_TIMEOUT` (10s) for active requests within the remaining budget.
+3. Allow an admitted publish or channel to finish concurrently. Save confirms and release unstarted claims within the lease and publisher cleanup budget. Persist delivery outcomes or retry obligations before ACK. If another channel remains, leave the message unacknowledged for redelivery. An interrupted submission may have reached the provider. Existing uncertainty and lease recovery rules apply.
+4. At 37s by default, cancel active work and interrupt blocked sockets. Close the pool after its users finish or on forced cancellation. The final 3s are reserved for cleanup. A forced shutdown returns an error. The process deadline is 40s and Compose allows 45s.
+5. Keep `SHUTDOWN_TIMEOUT` above propagation plus cleanup reserve and below the deployment grace. Allow enough work time for the longest provider timeout and persistence. The default 30s email deadline plus a 5s database operation fit within the 37s work window. Lease checks remain in force.
 
 ## Acceptance checks
 
 Use [isolated fixtures](../../testing.md), fake providers and the [Stage 07A replica and crash scenarios](07a-resilience.md). Exercise the local behavior before starting 12A. Reserve the full monitoring stack and production-like routing checks for [12G](12g-operations-verification.md).
 
-- [ ] Test every health state, concurrent refresh, cache expiry, probe timeout and a drain that starts during a successful refresh. Verify no downstream outage causes a restart loop.
-- [ ] Stall the publisher and consumer independently. Detect each through local state and logs while an idle queue, disabled sender and scheduled backoff remain distinguishable.
-- [ ] Send termination during HTTP commit, publish confirmation, provider submission and result persistence. Verify bounded exit, no premature ACK and recovery of unfinished work after restart.
-- [ ] Exercise listener startup failure and repeated termination signals. Verify cleanup runs once and closes resources in dependency order.
-- [ ] Route requests to a second healthy replica while the first drains. Verify the replacement keeps serving and completed channels are not submitted again.
+- [x] Test every health state, concurrent refresh, cache expiry, probe timeout and a drain that starts during a successful refresh. Verify no downstream outage causes a restart loop.
+- [x] Verify independent publisher and worker panic recovery, cooperative stall cancellation, frozen-loop isolation, idle waits and restart limits.
+- [x] Send termination during HTTP commit, publish confirmation, provider submission and result persistence. Verify bounded exit, no premature ACK and recovery of unfinished work after restart.
+- [x] Exercise listener startup failure and repeated termination signals. Verify cleanup runs once and closes resources in dependency order.
+- [x] Route requests to a second healthy replica while the first drains. Verify the replacement keeps serving and completed channels are not submitted again.
 
-**Decisions for review** — Confirm cache lifetime, stall detection windows, readiness propagation delay and the shared shutdown budget.
+Run the [Stage 12 checks](../../testing.md#stage-12-replica-operations) before changing budgets or rolling out new replicas.
 
 ## Monitoring phases after Stage 12
 

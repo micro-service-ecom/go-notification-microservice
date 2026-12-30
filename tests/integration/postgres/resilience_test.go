@@ -91,6 +91,13 @@ func newRig(t *testing.T, n int, profile string) *rig {
 			"-e", "PUSH_TIMEOUT=2s",
 			"-e", "EMAIL_TIMEOUT=2s",
 			"-e", "PUBLISH_BACKOFF_MAX=2s"}
+		if profile == "supervision" {
+			// Keep a redelivered message from hitting a second fault barrier.
+			lease = append(lease, "-e", "WORKER_COUNT=1", "-e", "HEALTH_WATCHDOG_INTERVAL=250ms", "-e", "HEALTH_STALL_TOLERANCE=2s", "-e", "SUPERVISOR_CANCEL_TIMEOUT=1s")
+		}
+		if profile == "operations" {
+			lease = append(lease, "-e", "SHUTDOWN_TIMEOUT=7s", "-e", "SHUTDOWN_CLEANUP_RESERVE=1s", "-e", "DRAIN_PROPAGATION_DELAY=2s", "-e", "WORKER_COUNT=2")
+		}
 		if profile == "outage" {
 			lease = append(lease,
 				"-e", "DB_OPERATION_TIMEOUT=5s",

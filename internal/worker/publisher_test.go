@@ -33,6 +33,10 @@ func (f *fakeOutbox) FinishPublish(_ context.Context, _ app.Claim, code string, 
 type publishFunc func() string
 
 func (f publishFunc) Publish(context.Context, app.Event) string { return f() }
+func publishBatch(ctx context.Context, j config.Jobs, store app.Outbox, s app.Publisher, margin time.Duration) bool {
+	return (Loop{Intake: ctx, DBTimeout: margin}).publishBatch(context.WithoutCancel(ctx), j, store, s)
+}
+
 func TestBatchRecovery(t *testing.T) {
 	testkit.Clean()
 	j, err := config.LoadJobs(config.Config{Development: true, Readiness: config.Readiness{RabbitMQURL: "amqp://localhost/"}}, time.Second)

@@ -1,5 +1,25 @@
 # Notification Service test results
 
+## Stage 12 verification rerun · 2026-12-30
+
+All checks interrupted on December 29 have now passed. The previously successful resilience cases were retained from that run.
+
+- Verified the full IDs and ownership labels of five stopped test containers and two networks left after Docker stopped. Removed those fixtures and their anonymous volumes. The database isolation check passed in 14.323 s before the new infrastructure tests.
+- PASS. `TestBrokerOutage` and `TestResilienceSmoke` passed together in 217.113 s. After the 60s and 5s broker outages, cumulative receipt counts reached 257 and 279 in 45.994 s and 18.996 s after restart. The fake provider ledger showed no duplicate submissions. The Envoy inbox check also passed.
+- PASS. The remaining PostgreSQL and RabbitMQ integration suite passed in 210.180 s with `-skip '^TestDatabaseIsolation$'`. Docker reported zero containers and networks labelled `pmf.test.run` after cleanup.
+- PASS. The first Linux race run detected a concurrent read of the captured log in [TestIndependentRestartAndCooldown](internal/supervisor/supervisor_test.go). The assertion now reads the buffer after all test goroutines exit. The full `go test -race -count=1 ./...` suite and 50 additional supervisor runs under the race detector passed in Linux with networking disabled. Native Windows `go test -count=1 ./...` and supervisor vet also passed.
+
+## Stage 12 replica operations · 2026-12-29
+
+- PASS. Module verification, build, static checks with the standard, integration and resilience tags, and the uncached Go suite. [Readiness tests](internal/health/service_test.go) cover 100 concurrent callers, cancellation, positive and negative expiry and blocked dependencies. [Supervisor tests](internal/supervisor/supervisor_test.go) cover panic redaction, unexpected returns, backoff, cooldown, stalled and stuck loops.
+- PASS. [Shutdown timing tests](internal/bootstrap/shutdown_test.go) verified early completion, forced cancellation at 37s and return by 40s with a stuck worker or pool. Initial runs exposed a repeated listener close and a simulated-clock wait on a blocked pool close. Cleanup now starts once and signals completion independently. The corrected timing test passed 20 consecutive runs.
+- PASS. `TestDatabaseIsolation` ran first in 11.986 s. The remaining PostgreSQL and RabbitMQ integration tests passed in 266.266 s. A focused `TestPublisherWorkers` rerun passed in 44.949 s with checks for pending and resolved events during drain.
+- PASS. [Rolling replacement tests](tests/integration/postgres/operations_test.go) exercised two isolated replicas with fake providers. The final operations profile passed in 166.210 s. Seven clean exits took 2.484–3.850 s. The deliberately blocked delivery exited with status 1 in 7.680 s as measured through Docker using a shortened 7s process budget. The other replica continued serving. The provider ledger showed no duplicate submissions.
+- PASS. Independent worker and publisher panics and stalls triggered replacements. The blocked runs logged stalled and stuck before release, without an overlapping generation. Readiness stayed at 200. Bootstrap, application, health, supervisor and worker packages each passed 20 consecutive runs.
+- PASS. The production API image built. Compose validation used dummy credentials and verified 45s default grace and a 55s override. The offline browser walkthrough passed. The guide, README and testing document check verified 195 links and anchors. The 32 monitoring checks in 12A–12G remain open.
+- PARTIAL. `./scripts/test-resilience.ps1 -Profile all -Workload smoke` passed all 16 crash boundaries, queue and storage capacity, rolling replacement, component restart, quorum failover, replica failover and smoke load. The load run recorded 155 requests, 151 accepted and four replays with zero transport errors, server errors or ID mismatches.
+- INTERRUPTED. The broker-outage test timed out waiting for resolution. The subsequent smoke test and an additional integration rerun failed while Docker Desktop was unavailable. The host drive ran low on space and the isolated race build reported a read-only filesystem before tests started. Docker could not verify ownership for all fixture cleanup. See the [verification rerun](#stage-12-verification-rerun--2026-12-30) for follow-up results.
+
 ## Stage 12 planning review · 2026-12-29
 
 - PASS. Checked 130 local Markdown links and anchors across the implementation roadmap, [Stage 12](docs/implementation/stages/12-operations.md), its seven phase guides and Stage 13. Verified the previous and next links through 12A–12G.

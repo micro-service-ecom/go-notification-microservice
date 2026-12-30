@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke','outage','crash','replicas','quorum','load','all')]
+    [ValidateSet('smoke','outage','crash','replicas','quorum','operations','load','all')]
     [string]$Profile = 'smoke',
     [ValidateSet('smoke','baseline','normal','high','stress','soak')]
     [string]$Workload = 'smoke',
@@ -14,6 +14,7 @@ $tests = @{
     crash = 'CrashBoundaries'
     replicas = 'ReplicaFailover'
     quorum = 'QuorumFailover'
+    operations = 'GracefulReplicaReplacement|ComponentRestart'
     load = 'Load'
 }
 $pattern = if ($Profile -eq 'all') { $tests.Values -join '|' } else { $tests[$Profile] }

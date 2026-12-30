@@ -12,9 +12,15 @@ import (
 type Router struct {
 	http.Handler
 	draining atomic.Bool
+	probes   *health.Cache
 }
 
-func (r *Router) Drain() { r.draining.Store(true) }
+func (r *Router) Drain() {
+	r.draining.Store(true)
+	if r.probes != nil {
+		r.probes.Drain()
+	}
+}
 
 // NewRouterWithChecks lets callers supply independent dependency probes.
 func NewRouterWithChecks(cfg config.Config, checks health.Checks) *Router {
@@ -22,7 +28,7 @@ func NewRouterWithChecks(cfg config.Config, checks health.Checks) *Router {
 }
 
 func NewRouter(cfg config.Config, checks health.Checks, service acceptor, reader application.Inbox) *Router {
-	router := &Router{}
+	router := &Router{probes: health.NewCache(checks)}
 	mux := http.NewServeMux()
 	// Explicit fallbacks keep routing errors in the same JSON format as handler errors.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404) })
@@ -38,7 +44,7 @@ func NewRouter(cfg config.Config, checks health.Checks, service acceptor, reader
 		}
 	}
 	register("GET", "/health/live", text(200, "Alive"))
-	register("GET", "/health/ready", router.readiness(checks))
+	register("GET", "/health/ready", router.readiness(router.probes))
 	slots := make(chan struct{}, cfg.HTTP.MaxInFlight)
 	const inbox = "/api/v1/notifications"
 	create := Deadline(cfg.HTTP.RequestTimeout, router.create(service))

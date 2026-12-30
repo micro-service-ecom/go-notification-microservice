@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"notification-service/internal/config"
 	"notification-service/internal/delivery"
@@ -12,6 +13,7 @@ import (
 	"notification-service/internal/notification/application"
 	"notification-service/internal/postgres"
 	"notification-service/internal/rabbitmq"
+	"notification-service/internal/supervisor"
 	httpapi "notification-service/internal/transport/http"
 	"notification-service/internal/worker"
 	"sync"
@@ -34,26 +36,18 @@ func Run(ctx context.Context, runtime config.Runtime) error {
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+
 	store := postgres.NewAcceptance(pool, keys, settings.Budget)
 	store.Replay = jobs.Replay
-	checks := health.Checks{Timeout: runtime.Health.Probe, Postgres: store.Ready, RabbitMQ: func(ctx context.Context) bool { return rabbitmq.Probe(ctx, jobs.URL, runtime.Health.Broker) }}
-	run, cancel := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait() }()
-	wg.Go(func() { worker.Publish(run, jobs, pool, settings.Database.OperationTimeout) })
-	wg.Go(func() {
-		for {
-			select {
-			case <-run.Done():
-				return
-			case <-time.After(jobs.Scan):
-				if stale, err := pool.Stale(run, jobs.Stale); err == nil && stale {
-					slog.Warn("overdue outbox events", "threshold", jobs.Stale)
-				}
-			}
-		}
-	})
+	checks := health.Checks{CacheTTL: runtime.Health.Cache, Timeout: runtime.Health.Probe, Postgres: store.Ready, RabbitMQ: func(ctx context.Context) bool { return rabbitmq.Probe(ctx, jobs.URL, runtime.Health.Broker) }}
+	inbox := application.Inbox{Store: pool, CursorKey: cursorKey}
+	router := httpapi.NewRouter(cfg, checks, application.Acceptor{Store: store}, inbox)
+	ln, err := httpapi.Listen(cfg)
+	if err != nil {
+		pool.Close()
+		return err
+	}
+
 	d := application.Deliverer{Store: store, Replay: jobs.Replay, Lease: jobs.Delivery, Push: jobs.Push, Email: jobs.Email, Busy: jobs.Busy, PushPolicy: jobs.PushPolicy, EmailPolicy: jobs.EmailPolicy}
 	if jobs.Fake {
 		slog.Warn("development workers simulate provider acceptance", "workers", jobs.Workers)
@@ -63,18 +57,55 @@ func Run(ctx context.Context, runtime config.Runtime) error {
 		d.Sender = delivery.Channels{Push: onesignal.New(providers.AppID, providers.APIKey, providers.PushOptions), Email: smtp.New(providers.SMTP)}
 		slog.Warn("workers send real OneSignal pushes and Mailtrap sandbox email", "workers", jobs.Workers)
 	}
-	if d.Sender != nil {
-		recovery := application.Recovery{Store: store, Policy: jobs.Recovery, Delivery: d}
-		if jobs.Recovery.Enabled {
-			wg.Go(func() { worker.Recover(run, jobs, recovery) })
+	force, abort := context.WithCancel(context.Background())
+	defer abort()
+	intake, stop := context.WithCancel(context.Background())
+	defer stop()
+	var wg sync.WaitGroup
+	manager := supervisor.Supervisor{Policy: runtime.Supervisor, Health: runtime.Health}
+	start := func(name string, enabled bool, run func(context.Context, worker.Loop)) {
+		if !enabled {
+			slog.Info("component lifecycle", "component", name, "state", "disabled")
+			return
 		}
-		if jobs.Recovery.DLQ {
-			wg.Go(func() { worker.DeadLetters(run, jobs, recovery) })
-		}
-		for range jobs.Workers {
-			wg.Go(func() { worker.Consume(run, jobs, d) })
-		}
+		wg.Go(func() {
+			var tracker health.Tracker
+			manager.Run(force, intake, name, &tracker, func(active, admit context.Context, p health.Progress) {
+				run(active, worker.Loop{Intake: admit, Progress: p, DBTimeout: settings.Database.OperationTimeout, Heartbeat: runtime.Health.Watchdog})
+			})
+		})
 	}
-	inbox := application.Inbox{Store: pool, CursorKey: cursorKey}
-	return httpapi.Run(run, cfg, httpapi.NewRouter(cfg, checks, application.Acceptor{Store: store}, inbox))
+	start("publisher", true, func(ctx context.Context, l worker.Loop) { l.Publish(ctx, jobs, pool) })
+	start("outbox-monitor", true, func(ctx context.Context, l worker.Loop) {
+		l.Progress.Observe("starting", "monitor_wait", jobs.Scan)
+		for l.Intake.Err() == nil {
+			select {
+			case <-l.Intake.Done():
+				return
+			case <-time.After(jobs.Scan):
+			}
+			l.Progress.Observe("busy", "check_outbox", l.DBTimeout)
+			stale, err := pool.Stale(ctx, jobs.Stale)
+			if err != nil {
+				l.Progress.Observe("degraded", "outbox_check_failed", jobs.Scan)
+				continue
+			}
+			if stale {
+				slog.Warn("overdue outbox events", "threshold", jobs.Stale)
+			}
+			l.Progress.Observe("healthy", "checked", jobs.Scan)
+		}
+	})
+	enabled := d.Sender != nil
+	recovery := application.Recovery{Store: store, Policy: jobs.Recovery, Delivery: d}
+	start("recovery", enabled && jobs.Recovery.Enabled, func(ctx context.Context, l worker.Loop) { l.Recover(ctx, jobs, recovery) })
+	start("dead-letter", enabled && jobs.Recovery.DLQ, func(ctx context.Context, l worker.Loop) { l.DeadLetters(ctx, jobs, recovery) })
+	for i := range jobs.Workers {
+		start(fmt.Sprintf("worker-%d", i+1), enabled, func(ctx context.Context, l worker.Loop) { l.Consume(ctx, jobs, d) })
+	}
+	listener, closeListener := context.WithCancel(context.Background())
+	defer closeListener()
+	served := make(chan error, 1)
+	go func() { served <- httpapi.ServeUntil(listener, force, ln, cfg.HTTP, router, router.Drain) }()
+	return coordinate(ctx, runtime.Shutdown, served, func() { router.Drain(); stop() }, closeListener, abort, wg.Wait, pool.Close)
 }

@@ -103,12 +103,18 @@ func TestPublisherWorkers(t *testing.T) {
 	if err = store.Complete(ctx, *x, domain.Result{Outcome: domain.Accepted}, "accepted", 0); err != nil {
 		t.Fatal(err)
 	}
+	if err = store.ResolveIfComplete(ctx, e); err != application.ErrBusy {
+		t.Fatal("drain resolved an event with pending email", err)
+	}
 	d := application.Deliverer{Store: store, Sender: delivery.Fake{Timeout: "email"}, PushPolicy: domain.Retry{Attempts: 2, Initial: 5 * time.Second, Max: time.Minute, Factor: 2, Jitter: 20}, EmailPolicy: domain.Retry{Attempts: 2, Initial: 5 * time.Second, Max: time.Minute, Factor: 2, Jitter: 20}, Busy: time.Second, Lease: time.Minute, Push: time.Second, Email: time.Millisecond}
 	body, _ := json.Marshal(e)
 	for range 2 {
 		if err = d.Handle(ctx, body, e.ID); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err = store.ResolveIfComplete(ctx, e); err != nil {
+		t.Fatal("drain failed to recognize a resolved event", err)
 	}
 	if err = pool.FinishPublish(ctx, claims[0], "", 0); err != nil {
 		t.Fatal(err)

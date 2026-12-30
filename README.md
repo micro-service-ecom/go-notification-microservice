@@ -144,7 +144,13 @@ Mount a dedicated file containing 32 random bytes at `INBOX_CURSOR_KEY_FILE` (co
 
 ### Readiness
 
-`GET /health/ready` checks PostgreSQL schema compatibility, write access, capacity and broker connectivity. PostgreSQL must be writable and within budget. Broker availability is diagnostic. Missing configuration fails startup. A configured database can come online after startup. Liveness stays independent. Draining rejects new work and fails readiness.
+`GET /health/ready` checks PostgreSQL schema compatibility, write access, capacity and broker connectivity. PostgreSQL must be writable and within budget. Broker availability is diagnostic. Missing configuration fails startup. A configured database can come online after startup. Liveness stays independent. Concurrent callers share one readiness check per replica. Successes and failures expire after 1s. Draining immediately invalidates the cache, rejects new work and fails readiness.
+
+### Replica operations
+
+Run `docker compose logs -f notification-service` on the affected server. Look for `component=publisher`, `component=worker-1`, `component=recovery`, `component=dead-letter` and `component=outbox-monitor`. Each runs independently in the API process. Disabled components stay disabled. Outages use normal retries. A panic, unexpected exit or cooperative stall restarts only that component with bounded backoff. A `stuck` component still owns its slot. If it cannot exit, bring up a healthy replacement replica before draining the affected one.
+
+On SIGTERM or Ctrl+C, readiness returns 503 immediately. The listener stays up for 2s for load balancer propagation. The service finishes admitted work, saves results before acknowledging messages and leaves unfinished jobs for recovery. The process has 40s total, including 3s reserved for cleanup. Compose allows 45s. Keep the deployment grace longer than the process budget and keep Envoy available through the drain. See [Stage 12](docs/implementation/stages/12-operations.md) for timing and recovery.
 
 ### Acceptance configuration
 
@@ -159,7 +165,7 @@ Follow the [Stage 05 request contract](docs/implementation/stages/05-acceptance.
 
 The default body limit is 64 KiB. Application errors use JSON with `code`, `message` and `request_id`. Supply a single X-Request-ID containing 1–128 ASCII letters, digits, dots, underscores or hyphens. The service echoes it or generates a new ID. This identifies one request attempt and cannot serve as a receipt or idempotency key.
 
-See [.env.example](.env.example) for the complete HTTP settings. The initial limits are 256 accepted connections and 64 concurrent notification handlers. Saturation of the handler limit returns 503. No per-caller quota applies. Header reads allow 5s, total reads 10s, application work 5s and writes 20s. Keep the combined header and write budget below the gateway's 60s timeout. Idle keep-alive connections expire after 60s. Ctrl+C allows 10s for shutdown.
+See [.env.example](.env.example) for the complete HTTP settings. The initial limits are 256 accepted connections and 64 concurrent notification handlers. Saturation of the handler limit returns 503. No per-caller quota applies. Header reads allow 5s, total reads 10s, application work 5s and writes 20s. Keep the combined header and write budget below the gateway's 60s timeout. Idle keep-alive connections expire after 60s. The HTTP drain has a 10s limit within the shared shutdown budget.
 
 ### Local dependencies
 

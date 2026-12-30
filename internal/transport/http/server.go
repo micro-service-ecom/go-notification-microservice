@@ -13,33 +13,38 @@ import (
 	"notification-service/internal/config"
 )
 
-// Run binds the configured address and serves until cancellation.
-func Run(ctx context.Context, cfg config.Config, router *Router) error {
+// Listen verifies the bind and TLS configuration before any worker can claim work.
+func Listen(cfg config.Config) (net.Listener, error) {
 	ln, err := net.Listen("tcp", cfg.HTTP.Addr)
 	if err != nil {
-		return errors.New("cannot bind HTTP_ADDR, check the address and port availability")
+		return nil, errors.New("cannot bind HTTP_ADDR, check the address and port availability")
 	}
 	tc, err := serverTLS(cfg.TLS)
 	if err != nil {
 		ln.Close()
-		return err
+		return nil, err
 	}
 
 	slog.Info("notification API listening", "address", ln.Addr().String(), "development", cfg.Development)
-	return serve(ctx, ln, cfg.HTTP, router, router.Drain, tc)
+	ln = netutil.LimitListener(ln, cfg.HTTP.MaxConnections)
+	return tls.NewListener(ln, tc), nil
+}
+
+func Run(ctx context.Context, cfg config.Config, router *Router) error {
+	ln, err := Listen(cfg)
+	if err != nil {
+		return err
+	}
+	return ServeUntil(ctx, context.Background(), ln, cfg.HTTP, router, router.Drain)
 }
 
 // Serve owns the listener and drains the handler when ctx is canceled.
 func Serve(ctx context.Context, ln net.Listener, h config.HTTP, handler http.Handler, drain func()) error {
-	return serve(ctx, ln, h, handler, drain, nil)
+	return ServeUntil(ctx, context.Background(), netutil.LimitListener(ln, h.MaxConnections), h, handler, drain)
 }
 
-func serve(ctx context.Context, ln net.Listener, h config.HTTP, handler http.Handler, drain func(), tc *tls.Config) error {
-	// Apply the connection cap before TLS so net/http sees *tls.Conn and sets Request.TLS.
-	ln = netutil.LimitListener(ln, h.MaxConnections)
-	if tc != nil {
-		ln = tls.NewListener(ln, tc)
-	}
+// ServeUntil stops listening on stop and forcibly closes sockets on force.
+func ServeUntil(stop, force context.Context, ln net.Listener, h config.HTTP, handler http.Handler, drain func()) error {
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: h.ReadHeaderTimeout,
@@ -52,10 +57,12 @@ func serve(ctx context.Context, ln net.Listener, h config.HTTP, handler http.Han
 	go func() { done <- server.Serve(ln) }()
 	select {
 	case err := <-done:
-		return err
-	case <-ctx.Done():
 		drain()
-		shutdown, cancel := context.WithTimeout(context.Background(), h.ShutdownTimeout)
+		server.Close()
+		return err
+	case <-stop.Done():
+		drain()
+		shutdown, cancel := context.WithTimeout(force, h.ShutdownTimeout)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
 			server.Close()

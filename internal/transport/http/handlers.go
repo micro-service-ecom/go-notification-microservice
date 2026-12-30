@@ -15,7 +15,7 @@ func text(status int, body string) http.HandlerFunc {
 	}
 }
 
-func (router *Router) readiness(checks health.Checks) http.HandlerFunc {
+func (router *Router) readiness(checks *health.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")

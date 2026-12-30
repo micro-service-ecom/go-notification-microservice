@@ -35,11 +35,34 @@ var ErrDeferred = errors.New("channel moved to a later event")
 
 type DeliveryStore interface {
 	CanConsume(context.Context) bool
+	ResolveIfComplete(context.Context, Event) error
 	Next(context.Context, Event, time.Duration) (*Attempt, error)
 	Complete(context.Context, Attempt, domain.Result, string, time.Duration) error
 	Quarantine(context.Context, string, string) error
 }
+
+// LoopControl separates stopping intake from cancelling an admitted operation.
+type LoopControl struct {
+	Drain       <-chan struct{}
+	OnOperation func(string, time.Duration)
+}
+
+func (l LoopControl) operation(name string, budget time.Duration) {
+	if l.OnOperation != nil {
+		l.OnOperation(name, budget)
+	}
+}
+func (l LoopControl) draining() bool {
+	select {
+	case <-l.Drain:
+		return true
+	default:
+		return false
+	}
+}
+
 type Deliverer struct {
+	LoopControl
 	PushPolicy, EmailPolicy domain.Retry
 	Replay                  domain.ReplayPolicy
 	Busy                    time.Duration
@@ -86,6 +109,10 @@ func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) er
 		return bad("invalid_envelope")
 	}
 	for ctx.Err() == nil {
+		if d.draining() {
+			return d.Store.ResolveIfComplete(ctx, e)
+		}
+		d.operation("claim_delivery", 0)
 		started := time.Now()
 		a, err := d.Store.Next(ctx, e, d.Lease)
 		if errors.Is(err, ErrDeferred) {
@@ -95,9 +122,12 @@ func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) er
 			return bad("unknown_or_mismatched_event")
 		}
 		if errors.Is(err, ErrBusy) {
+			d.operation("lease_wait", d.Busy)
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
+			case <-d.Drain:
+				return ErrBusy
 			case <-time.After(d.Busy):
 				continue
 			}
@@ -111,6 +141,7 @@ func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) er
 		if time.Since(started) >= d.Lease-max(d.Push, d.Email) {
 			return ErrBusy
 		}
+		// A claim admitted before drain owns this channel only.
 		fault.Point("delivery_claimed")
 		r := d.submit(ctx, *a)
 		if err = d.finish(ctx, *a, r); err != nil {
@@ -130,6 +161,7 @@ func (d Deliverer) submit(ctx context.Context, a Attempt) domain.Result {
 	if a.Channel == "email" {
 		timeout = d.Email
 	}
+	d.operation(a.Channel, timeout)
 	call, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	fault.Point("before_provider")
@@ -147,6 +179,7 @@ func (d Deliverer) Interrupted(ctx context.Context, a Attempt) error {
 }
 
 func (d Deliverer) finish(ctx context.Context, a Attempt, r domain.Result) error {
+	d.operation("save_result", 0)
 	policy := d.PushPolicy
 	if a.Channel == "email" {
 		policy = d.EmailPolicy

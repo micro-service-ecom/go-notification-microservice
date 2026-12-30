@@ -2,6 +2,8 @@ package config
 
 // Runtime contains the validated dependencies for the API process.
 type Runtime struct {
+	Supervisor Supervisor
+	Shutdown   Shutdown
 	Config                // HTTP and identity settings
 	Acceptance Acceptance // Database, storage and key locations
 	Jobs       Jobs       // Background processing
@@ -24,6 +26,6 @@ func LoadRuntime() (Runtime, error) {
 	if r.Providers, err = LoadProviders(r.Development, r.Jobs.Fake); err != nil {
 		return r, err
 	}
-	r.Health, err = loadHealth()
+	err = r.loadOperations()
 	return r, err
 }

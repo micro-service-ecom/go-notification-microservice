@@ -26,6 +26,7 @@ type Recovery struct {
 }
 
 func (r Recovery) Scan(ctx context.Context, quiet bool) error {
+	r.Delivery.operation("candidates", 0)
 	events, err := r.Store.Candidates(ctx, r.Policy, quiet)
 	if err != nil {
 		return err
@@ -34,6 +35,9 @@ func (r Recovery) Scan(ctx context.Context, quiet bool) error {
 	for _, e := range events {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if r.Delivery.draining() {
+			return nil
 		}
 		if err := r.reconcile(ctx, e, false, quiet); err != nil {
 			slog.Warn("recovery skipped", "event", e.ID)
@@ -44,6 +48,7 @@ func (r Recovery) Scan(ctx context.Context, quiet bool) error {
 }
 
 func (r Recovery) reconcile(ctx context.Context, e Event, dead, quiet bool) error {
+	r.Delivery.operation("reconcile", 0)
 	a, err := r.Store.ClaimInterrupted(ctx, e, r.Delivery.Lease)
 	if err != nil {
 		return err
@@ -56,6 +61,7 @@ func (r Recovery) reconcile(ctx context.Context, e Event, dead, quiet bool) erro
 	if !quiet {
 		return nil
 	}
+	r.Delivery.operation("recover", 0)
 	return r.Store.Recover(ctx, e, r.Policy, dead)
 }
 

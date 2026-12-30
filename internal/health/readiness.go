@@ -6,6 +6,6 @@ import (
 )
 
 type Checks struct {
-	Timeout            time.Duration
+	Timeout, CacheTTL  time.Duration
 	Postgres, RabbitMQ func(context.Context) bool
 }

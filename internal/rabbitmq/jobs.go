@@ -95,7 +95,7 @@ func (s *Session) Consume(ctx context.Context) (<-chan amqp.Delivery, error) {
 func (s *Session) ConsumeQueue(ctx context.Context, queue string) (<-chan amqp.Delivery, error) {
 	stop := context.AfterFunc(ctx, func() { s.socket.Close() })
 	defer stop()
-	return s.ch.Consume(queue, "", false, false, false, false, nil)
+	return s.ch.ConsumeWithContext(ctx, queue, "", false, false, false, false, nil)
 }
 
 // Only one publication may be outstanding. Discard the session on any failure.

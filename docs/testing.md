@@ -38,6 +38,12 @@ Run `go test -count=1 ./internal/config ./internal/delivery/... ./internal/notif
 
 After the isolation check, run `go test -count=1 -tags=integration -run '^TestProviderPacingAndRetryIdentity$' ./tests/integration/postgres` for shared rate limits and retry identity. The [manual provider check](../README.md#onesignal-and-mailtrap-sandbox) is separate and can send a real push.
 
+### Stage 12 replica operations
+
+Run `go test -count=1 ./internal/bootstrap ./internal/health ./internal/supervisor ./internal/worker ./internal/notification/application ./internal/transport/http/...` for cache, cancellation, restart, watchdog and shutdown checks. The clock-driven tests simulate the long deadlines.
+
+After the isolation check, run `./scripts/test-resilience.ps1 -Profile operations`. Two disposable replicas exercise termination during HTTP acceptance, publication, delivery and ACK. A blocked consumer exercises the forced deadline. A separate test injects publisher and worker panics and stalls in a test-only binary and checks replacement generations and the simulated provider ledger. The `all` profile includes both tests.
+
 ### Walkthrough
 
 Run `node tests/notification-flow.mjs` with Node 22+ and Chrome or Edge to verify the offline walkthrough simulator. Set `CHROME_BIN` if the executable is outside the default locations. The [browser results](../test.md#interactive-flow-simulator) include simulated Stage 05 behavior. For the running Stage 05 code, follow the [request walkthrough](request-walkthrough.md).

@@ -20,6 +20,29 @@ VALUES ($1,$2,jsonb_build_object('sha256',$1::text)) ON CONFLICT DO NOTHING`, ke
 	return err
 }
 
+// ResolveIfComplete fences against a concurrent resolution but never takes
+// another channel lease. ErrBusy leaves this message for broker redelivery.
+func (a *Acceptance) ResolveIfComplete(ctx context.Context, e app.Event) error {
+	return a.pool.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var resolved bool
+		err := tx.QueryRow(ctx, `SELECT resolved_at IS NOT NULL FROM notification.outbox_events
+ WHERE event_id=$1 AND version=$2 AND notification_id=$3 AND delivery_id IS NOT DISTINCT FROM $4::uuid FOR UPDATE`, e.ID, e.Version, e.Notification, e.Delivery).Scan(&resolved)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return app.ErrInvalidJob
+		}
+		if err != nil || resolved {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE notification.outbox_events SET resolved_at=now()
+ WHERE event_id=$1 AND NOT EXISTS (SELECT FROM notification.deliveries
+ WHERE current_event_id=$1 AND status IN ('pending','retry_wait','in_progress'))`, e.ID)
+		if err == nil && tag.RowsAffected() == 0 {
+			return app.ErrBusy
+		}
+		return err
+	})
+}
+
 // Next serializes decisions for a job. No database lock spans a provider call.
 func (a *Acceptance) Next(ctx context.Context, e app.Event, lease time.Duration) (*app.Attempt, error) {
 	return a.next(ctx, e, lease, 0, 0, false)

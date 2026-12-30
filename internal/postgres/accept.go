@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"notification-service/internal/fault"
 	"notification-service/internal/mailbox"
 	"notification-service/internal/notification/application"
 	"notification-service/internal/notification/domain"
@@ -164,5 +165,6 @@ func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, r application.Reques
 			return err
 		}
 	}
+	fault.Point("before_commit")
 	return nil
 }

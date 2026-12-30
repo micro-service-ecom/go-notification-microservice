@@ -15,14 +15,18 @@ func armed() string { b, _ := os.ReadFile("/probe/arm"); return strings.TrimSpac
 
 // The coordinator removes the arm file before restarting the killed process.
 func Point(name string) {
-	if armed() != name {
+	key := armed()
+	if key != name && key != "panic:"+name {
 		return
 	}
 	if err := os.WriteFile("/probe/hit", []byte(name), 0600); err != nil {
 		panic(err)
 	}
-	for armed() == name {
+	for armed() == key {
 		time.Sleep(10 * time.Millisecond)
+	}
+	if key != name {
+		panic("synthetic component panic")
 	}
 }
 func Sent(key string) bool {
