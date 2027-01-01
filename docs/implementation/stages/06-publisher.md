@@ -23,7 +23,7 @@ A null delivery ID covers the notification’s initial external channels. A retr
 
 ## Files and publishing sequence
 
-1. `internal/worker/publisher.go` runs a cancellable poll loop. Start with one poll per second, a bounded batch and a small randomized startup offset.
+1. `internal/worker/publisher.go` starts with a small randomized delay. After completing a nonempty batch, it immediately claims again to pick up work that arrived during publishing. Empty claims, failed claims and batches with too little lease time left wait for `PUBLISH_INTERVAL`. Broker failures use reconnect backoff.
 2. `internal/postgres/outbox.go` selects due pending rows or expired claims in due-time order using `FOR UPDATE SKIP LOCKED`. Assign a unique lease token and expiry, commit the claim and increment the durable attempt count under the live lease immediately before each submission. An unstarted batch item keeps its budget. A positive `PUBLISH_MAX_ATTEMPTS` holds events at the limit. Zero leaves retries unlimited. Use [PostgreSQL locking clauses](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE) only for competing work claims.
 3. `internal/notification/application/publish.go` hands each claimed event to a publisher interface with a deadline shorter than the remaining lease. Release any unstarted claims safely on shutdown.
 4. `internal/rabbitmq/publisher.go` opens a confirm-enabled channel. Register return, confirm and close handlers before sending. Begin with one outstanding publication per channel. Correlate returns by message ID and confirms by channel sequence number.
@@ -52,6 +52,6 @@ Keep publisher connections separate from consumers. Increase bounded in-flight p
 
 ## Deployment defaults
 
-The publisher uses a one-second interval, batches of ten, five-second confirms, a 60-second lease and a five-minute stale threshold. The quorum queue uses reject-publish overflow, a 100,000 message target, delivery limit 20 and at-least-once dead-lettering through `notification.delivery.v1.dlx` to `notification.delivery.v1.dlq`. See [configuration](../../../README.md#publishing-and-delivery). Validate capacity and timing in staging.
+The publisher defaults to 50 events per claim, one second between idle polls, five-second confirms, a 60-second lease and a five-minute stale threshold. The quorum queue uses reject-publish overflow, a 100,000 message target, delivery limit 20 and at-least-once dead-lettering through `notification.delivery.v1.dlx` to `notification.delivery.v1.dlq`. See [configuration](../../../README.md#publishing-and-delivery). Validate capacity and timing in staging.
 
 **Next stage** [07 · Delivery worker and acknowledgements](07-worker.md)

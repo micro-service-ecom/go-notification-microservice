@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"notification-service/internal/config"
+	"notification-service/internal/delivery"
 	app "notification-service/internal/notification/application"
 	"notification-service/internal/notification/domain"
 )
@@ -24,12 +25,14 @@ type Client struct {
 
 func New(settings config.SMTP) *Client { return &Client{settings: settings} }
 
-func (c *Client) Send(ctx context.Context, r app.SendRequest) domain.Result {
+func (c *Client) Send(ctx context.Context, r app.SendRequest) (outcome domain.Result) {
 	s := c.settings
 	msg, err := message(s.From, r)
 	if err != nil {
 		return domain.Result{Outcome: domain.Rejected, Code: "smtp_invalid_message"}
 	}
+	ctx, finish := delivery.ObserveCall(ctx, "email")
+	defer func() { finish(outcome) }()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(s.Host, strconv.Itoa(s.Port)))
 	if err != nil {
 		return c.failure("connect", err)

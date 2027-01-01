@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+
 	"notification-service/internal/fault"
 	"notification-service/internal/notification/application"
 	"notification-service/internal/notification/domain"
@@ -13,7 +14,9 @@ type Fake struct {
 	Timeout     string
 }
 
-func (f Fake) Send(ctx context.Context, r application.SendRequest) domain.Result {
+func (f Fake) Send(ctx context.Context, r application.SendRequest) (result domain.Result) {
+	ctx, finish := ObserveCall(ctx, r.Channel)
+	defer func() { finish(result) }()
 	if f.Timeout == r.Channel {
 		<-ctx.Done()
 		return domain.Result{Outcome: domain.Uncertain, Code: "timeout"}

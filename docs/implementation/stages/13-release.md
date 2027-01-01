@@ -49,10 +49,13 @@ Estimate `drain time in seconds = remaining sends / (sustainable sends per secon
 
 ## TODO before release — Stage 07B publisher throughput
 
+- [x] Increase the default `PUBLISH_BATCH` from 10 to 50. Keep one publication in flight.
+- [x] Recheck for due work immediately after full and partial successful batches. Keep idle polling, failure backoff and lease checks.
+- [ ] **High priority for final verification.** Compare the updated publisher with the [12C baseline at 10 requests/s](../../../test.md#load-measurements) on a dedicated runner if load testing is needed. Pending events peaked at 149 with export disabled, 109 with the agent absent and 229 with export connected. Measure polling delays, broker confirms and database writes in each mode. Verify that the backlog stays stable and every accepted notification reconciles before increasing load.
 - [ ] Reproduce the [Stage 07A baseline](../../../test.md#test-isolation-and-stage-07a--2026-12-25) on a dedicated host. At 10 requests per second for two minutes, 402 events were unresolved at 118 seconds and the backlog took another 68.5 seconds to drain after traffic stopped.
-- [ ] Skip the polling delay after a full successful batch. Keep idle polling and failure backoff. Benchmark configurable publisher concurrency and larger batches separately against lease duration and database pool capacity.
+- [ ] Consider parallel publishing only if measurements show the sequential publisher still limits throughput. Check lease duration and database pool capacity.
 - [ ] If needed, evaluate batched result writes and bounded asynchronous confirms. Preserve per-event lease checks, mandatory returns, confirm correlation and safe retries after disconnects.
-- [ ] Rerun the [load profiles](../../../tests/load/tests.md), crash and failover tests after each change. Record sustainable throughput, delivery percentiles, overloads, dropped iterations and drain time. Require stable backlog at the agreed sustained rate and reconcile every accepted notification.
+- [ ] At final verification, run [load tests](../../../tests/load/tests.md) at 10, 50, 100 and 1,000 requests/s as needed. Record sustainable throughput, delivery percentiles, overloads, dropped iterations and drain time. Recheck crash recovery and failover after publisher changes.
 
 ## TODO before release — Stage 09 OneSignal push verification
 

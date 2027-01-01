@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"notification-service/internal/testkit"
 	"os"
@@ -121,12 +122,17 @@ func (r *rig) hasLog(t *testing.T, component string, fields ...string) bool {
 		return false
 	}
 	for _, line := range bytes.Split(out, []byte{10}) {
-		if !bytes.Contains(line, []byte("component="+component+" ")) {
+		var record map[string]any
+		if json.Unmarshal(line, &record) != nil || record["component"] != component {
 			continue
 		}
 		match := true
 		for _, field := range fields {
-			match = match && bytes.Contains(line, []byte(field))
+			key, value, ok := strings.Cut(field, "=")
+			if !ok {
+				key, value = "event", "worker.start"
+			}
+			match = match && fmt.Sprint(record[key]) == value
 		}
 		if match {
 			return true

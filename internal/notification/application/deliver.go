@@ -25,7 +25,7 @@ type Attempt struct {
 	SendRequest
 	ID, Token               string
 	Number, ReplayLimit     int
-	Deadline                time.Time
+	Deadline, AcceptedAt    time.Time
 	Interrupted, Unreadable bool
 }
 
@@ -102,7 +102,7 @@ func decode(body []byte, messageID string) (Event, bool) {
 func (d Deliverer) Handle(ctx context.Context, body []byte, messageID string) error {
 	e, valid := decode(body, messageID)
 	bad := func(reason string) error {
-		slog.Error("quarantining job", "reason", reason)
+		slog.ErrorContext(ctx, "quarantining job", "reason", reason)
 		return d.Store.Quarantine(ctx, fmt.Sprintf("%x", sha256.Sum256(body)), reason)
 	}
 	if !valid {
@@ -206,7 +206,7 @@ func (d Deliverer) finish(ctx context.Context, a Attempt, r domain.Result) error
 		fault.Point("between")
 	}
 	if status == "exhausted" || status == "held" {
-		slog.Error("delivery needs review", "delivery", a.ID, "channel", a.Channel, "status", status, "reason", r.Code)
+		slog.ErrorContext(ctx, "delivery needs review", "delivery", a.ID, "channel", a.Channel, "status", status, "reason", r.Code)
 	}
 	return nil
 }

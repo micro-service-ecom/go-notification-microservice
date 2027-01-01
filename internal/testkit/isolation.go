@@ -19,7 +19,7 @@ import (
 // application configuration, libpq routing, credentials or Compose overrides.
 func Env(extra ...string) []string {
 	var env []string
-	for _, k := range []string{"PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "GOPATH", "GOMODCACHE", "GOCACHE", "GOROOT"} {
+	for _, k := range []string{"PATH", "ProgramFiles", "ProgramData", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "GOPATH", "GOMODCACHE", "GOCACHE", "GOROOT"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
 		}
@@ -31,7 +31,7 @@ func Env(extra ...string) []string {
 func Clean() {
 	for _, pair := range os.Environ() {
 		k, _, _ := strings.Cut(pair, "=")
-		for _, prefix := range []string{"PG", "RECOVERY_", "REPLAY_", "DLQ_", "DATABASE_", "MIGRATION_", "DB_", "POSTGRES_", "RABBITMQ_", "AMQP_", "PMF_", "NOTIFICATION_", "MAILBOX_", "INBOX_", "FAKE_PROVIDERS", "REAL_PROVIDERS_ENABLED", "ONESIGNAL_", "SMTP_", "QUEUE_", "PUBLISH_", "WORKER_", "DELIVERY_", "PUSH_", "EMAIL_", "ENVOY_", "HEALTH_", "SUPERVISOR_", "SHUTDOWN_", "DRAIN_", "CONTAINER_STOP_", "HTTP_", "APP_ENV", "COMPOSE_", "DOCKER_"} {
+		for _, prefix := range []string{"OTEL_", "MONITORING_", "GATEWAY_ENDPOINT", "PG", "RECOVERY_", "REPLAY_", "DLQ_", "DATABASE_", "MIGRATION_", "DB_", "POSTGRES_", "RABBITMQ_", "AMQP_", "PMF_", "NOTIFICATION_", "MAILBOX_", "INBOX_", "FAKE_PROVIDERS", "REAL_PROVIDERS_ENABLED", "ONESIGNAL_", "SMTP_", "QUEUE_", "PUBLISH_", "WORKER_", "DELIVERY_", "PUSH_", "EMAIL_", "ENVOY_", "HEALTH_", "SUPERVISOR_", "SHUTDOWN_", "DRAIN_", "CONTAINER_STOP_", "HTTP_", "APP_ENV", "COMPOSE_", "DOCKER_"} {
 			if strings.HasPrefix(strings.ToUpper(k), prefix) {
 				os.Unsetenv(k)
 				break

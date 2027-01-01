@@ -8,7 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
+	obs "notification-service/internal/observability"
 )
 
 type requestIDKey struct{}
@@ -63,7 +70,15 @@ func writeError(w http.ResponseWriter, status int, message string, fields map[st
 	})
 }
 
+// reason is set only at a known rejection boundary, never from client data.
+func markReason(w http.ResponseWriter, reason string) {
+	if out, ok := w.(*response); ok {
+		out.reason = reason
+	}
+}
+
 type response struct {
+	reason string
 	http.ResponseWriter
 	status int
 }
@@ -74,6 +89,7 @@ func (w *response) WriteHeader(status int) {
 		w.ResponseWriter.WriteHeader(status)
 	}
 }
+
 func (w *response) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.WriteHeader(200)
@@ -85,8 +101,11 @@ func (w *response) Write(p []byte) (int, error) {
 func Observe(next http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		ctx, end := obs.Span(r.Context(), "http", trace.SpanKindServer)
+		obs.Active(ctx, 1)
+		defer obs.Active(ctx, -1)
 		id := requestID(r.Header)
-		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
+		r = r.WithContext(context.WithValue(ctx, requestIDKey{}, id))
 		w.Header().Set("X-Request-ID", id)
 		out := &response{ResponseWriter: w}
 		defer func() {
@@ -94,7 +113,33 @@ func Observe(next http.Handler) http.HandlerFunc {
 			if crashed && out.status == 0 {
 				fail(out, 500)
 			}
-			slog.Info("http request", "request_id", id, "method", r.Method, "route", r.Pattern, "status", out.status, "duration", time.Since(start), "panic", crashed)
+			result := "success"
+			if out.status >= 500 || crashed {
+				result = "failure"
+			} else if out.status >= 400 {
+				result = "rejected"
+			}
+			method := r.Method
+			switch method {
+			case "HEAD", "GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS":
+			default:
+				method = "OTHER"
+			}
+			_, route, found := strings.Cut(r.Pattern, " ")
+			if !found {
+				route = "unmatched"
+			}
+			category := out.reason
+			if crashed {
+				category = "panic"
+			} else if category == "" {
+				category = "response"
+			}
+			attrs := []attribute.KeyValue{obs.Label("category", category), obs.Label("http.request.method", method), obs.Label("http.route", route), obs.Label("status_class", strconv.Itoa(out.status/100)+"xx"), obs.Outcome(result)}
+			obs.Add(ctx, "http_requests", 1, attrs...)
+			obs.Duration(ctx, "http_duration", time.Since(start), attrs...)
+			slog.InfoContext(ctx, "http request", "outcome", result, "request_id", id, "method", r.Method, "route", r.Pattern, "status", out.status, "duration", time.Since(start), "panic", crashed)
+			end(attrs...)
 		}()
 		next.ServeHTTP(out, r)
 		if out.status == 0 {

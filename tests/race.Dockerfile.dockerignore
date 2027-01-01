@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!main.go
+!cmd/**
+!internal/**
+!migrations/**
+!tests/**/*.go
+!tests/main_test.go
+**/.env*
+**/*.pem
+**/*.key
+**/*.crt
+**/.devkeys/**

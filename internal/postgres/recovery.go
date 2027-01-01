@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	app "notification-service/internal/notification/application"
 	"notification-service/internal/notification/domain"
+	obs "notification-service/internal/observability"
 )
 
 func (a *Acceptance) ClaimInterrupted(ctx context.Context, e app.Event, lease time.Duration) (*app.Attempt, error) {
@@ -121,15 +123,18 @@ func (a *Acceptance) Recover(ctx context.Context, e app.Event, p domain.Recovery
 	})
 	if err == nil && changed > 0 {
 		if expired > 0 {
-			slog.Warn("recovery expired", "event", e.ID, "channels", expired)
+			obs.Add(ctx, "recoveries", int64(expired), obs.Outcome("expired"))
+			slog.WarnContext(ctx, "recovery expired", "event", e.ID, "channels", expired)
 		}
 		if expired == changed {
 			return nil
 		}
 		if count >= p.Limit {
-			slog.Error("recovery exhausted", "event", e.ID)
+			obs.Add(ctx, "recoveries", int64(changed-expired), obs.Outcome("exhausted"))
+			slog.ErrorContext(ctx, "recovery exhausted", "event", e.ID)
 		} else {
-			slog.Info("recovery scheduled", "event", e.ID, "attempt", count+1, "dead_letter", dead)
+			obs.Add(ctx, "recoveries", int64(changed-expired), obs.Outcome("scheduled"))
+			slog.InfoContext(ctx, "recovery scheduled", "event", e.ID, "attempt", count+1, "dead_letter", dead)
 		}
 	}
 	return err

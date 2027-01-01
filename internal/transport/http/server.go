@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -46,6 +48,7 @@ func Serve(ctx context.Context, ln net.Listener, h config.HTTP, handler http.Han
 // ServeUntil stops listening on stop and forcibly closes sockets on force.
 func ServeUntil(stop, force context.Context, ln net.Listener, h config.HTTP, handler http.Handler, drain func()) error {
 	server := &http.Server{
+		ErrorLog:          log.New(io.Discard, "", 0),
 		Handler:           handler,
 		ReadHeaderTimeout: h.ReadHeaderTimeout,
 		ReadTimeout:       h.ReadTimeout,

@@ -22,6 +22,7 @@ func Guard(slots chan struct{}, limit int64, next http.HandlerFunc) http.Handler
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		default:
+			markReason(w, "overload")
 			fail(w, 503)
 			return
 		}

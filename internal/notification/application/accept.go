@@ -21,6 +21,8 @@ type Request struct {
 }
 
 type Receipt struct {
+	// Created is transient and true only for the transaction that inserted the receipt.
+	Created     bool
 	ID          string
 	Version     int16
 	Fingerprint [sha256.Size]byte
@@ -31,10 +33,20 @@ type Repository interface {
 	LookupReceipt(context.Context, Request) (Receipt, bool, error)
 }
 
-type Acceptor struct{ Store Repository }
+type Acceptor struct {
+	Store   Repository
+	Observe func(context.Context) (context.Context, func(string))
+}
 
 func (a Acceptor) Accept(ctx context.Context, req Request) (string, error) {
+	outcome := "rejected"
+	if a.Observe != nil {
+		var finish func(string)
+		ctx, finish = a.Observe(ctx)
+		defer func() { finish(outcome) }()
+	}
 	if req.Source == "" {
+		outcome = "failure"
 		return "", ErrUnavailable
 	}
 	if len(req.Key) == 0 || len(req.Key) > 128 {
@@ -49,6 +61,7 @@ func (a Acceptor) Accept(ctx context.Context, req Request) (string, error) {
 		return "", err
 	}
 	if a.Store == nil {
+		outcome = "failure"
 		return "", ErrUnavailable
 	}
 	if req.Notification.Metadata == nil {
@@ -58,12 +71,14 @@ func (a Acceptor) Accept(ctx context.Context, req Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	outcome = "failure"
 	var stored Receipt
 	if invalid := req.Notification.ValidateLink(); invalid != nil {
 		// Older receipts may predate the allowlist. Never reserve a new key here.
 		var found bool
 		stored, found, err = a.Store.LookupReceipt(ctx, req)
 		if err == nil && !found {
+			outcome = "rejected"
 			return "", invalid
 		}
 	} else {
@@ -79,10 +94,15 @@ func (a Acceptor) Accept(ctx context.Context, req Request) (string, error) {
 		}
 	}
 	if stored.Fingerprint != digest {
+		outcome = "conflict"
 		return "", ErrConflict
 	}
 	if stored.ID == "" {
 		return "", ErrUnavailable
+	}
+	outcome = "replay"
+	if stored.Created {
+		outcome = "new"
 	}
 	return stored.ID, nil
 }

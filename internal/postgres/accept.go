@@ -119,6 +119,7 @@ func (a *Acceptance) ReserveOrLoad(ctx context.Context, r application.Request, c
 				r.Source, r.Key, candidate.Version, candidate.Fingerprint[:]).Scan(&candidate.ID)
 			if err == nil {
 				result = candidate
+				result.Created = true
 				return a.insert(ctx, tx, r, candidate.ID)
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {

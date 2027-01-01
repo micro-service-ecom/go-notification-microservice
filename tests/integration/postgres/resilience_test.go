@@ -21,6 +21,7 @@ import (
 )
 
 type rig struct {
+	monitor *monitoring
 	*cluster
 	db                              *pgx.Conn
 	root, keys, broker, pass, token string
@@ -74,6 +75,12 @@ func newRig(t *testing.T, n int, profile string) *rig {
 	t.Setenv("JWT_KEY_ID", "pmf-auth-dev-01")
 	if err = devkeys.Generate(r.keys, names); err != nil {
 		t.Fatal(err)
+	}
+	var telemetry []string
+	if profile == "telemetry" || profile == "load" && os.Getenv("TEST_TELEMETRY") == "on" {
+		telemetry = r.startMonitoring(t, false)
+	} else if profile == "load" && os.Getenv("TEST_TELEMETRY") == "offline" {
+		telemetry = r.startMonitoring(t, true)
 	}
 	t.Chdir(r.root)
 	r.token, err = devtoken.Issue([]string{"service"}, time.Now())
@@ -139,9 +146,13 @@ func newRig(t *testing.T, n int, profile string) *rig {
 			"-e", "RABBITMQ_URL",
 			"-e", "NOTIFICATION_ALLOWED_SENDERS=okr-service"}
 		args = append(args, lease...)
+		args = append(args, telemetry...)
 		args = append(args, "alpine:latest", "/bin/test-api")
 		app := c.lab.Start(t, []string{"DATABASE_URL=postgres://notification_runtime:" + c.runtime + "@postgres:5432/postgres?sslmode=disable", "RABBITMQ_URL=amqp://test:" + r.pass + "@rabbitmq:5672/"}, args...)
 		r.apps = append(r.apps, app)
+		if r.monitor != nil {
+			r.followLogs(t, app)
+		}
 		envoy := c.lab.Start(t, nil,
 			"--network-alias", fmt.Sprintf("edge%d", i),
 			"-p", "127.0.0.1::8001",

@@ -12,7 +12,7 @@ import (
 
 // TestCoreDependencies keeps infrastructure imports outside business policy.
 func TestCoreDependencies(t *testing.T) {
-	checkImports(t, "internal/notification", []string{"net/http", "github.com/jackc", "github.com/rabbitmq", "notification-service/internal/transport", "notification-service/internal/postgres", "notification-service/internal/rabbitmq", "notification-service/internal/bootstrap"})
+	checkImports(t, "internal/notification", []string{"go.opentelemetry.io", "notification-service/internal/observability", "net/http", "github.com/jackc", "github.com/rabbitmq", "notification-service/internal/transport", "notification-service/internal/postgres", "notification-service/internal/rabbitmq", "notification-service/internal/bootstrap"})
 }
 
 func TestHTTPDependencies(t *testing.T) {

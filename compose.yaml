@@ -65,6 +65,9 @@ services:
       RABBITMQ_HEARTBEAT: ${RABBITMQ_HEARTBEAT:-}
 
   notification-service:
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3", mode: non-blocking, max-buffer-size: "2m"}
     user: "${PMF_USER:-10001:10001}"
     build:
       context: .
@@ -75,6 +78,7 @@ services:
     stop_grace_period: ${CONTAINER_STOP_GRACE_PERIOD:-45s}
     environment:
       <<: *dependencies
+      OTEL_SDK_DISABLED: "true"
       APP_ENV: ${APP_ENV:-production}
       HTTP_ADDR: ":8101"
       MAILBOX_KEYS_FILE: /etc/pmf/mailbox.json

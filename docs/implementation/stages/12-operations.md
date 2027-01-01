@@ -36,7 +36,7 @@ Component names are `publisher`, `worker-1` through the configured worker count,
 - The watchdog checks every second. An operation gets its expected duration plus 5s tolerance, including scheduled waits and provider timeouts. Only the loop reports progress.
 - On `stalled`, cancel the affected run and interrupt its I/O. After 5s without exit, log `stuck`. Never launch a second copy while the original is running. If it stays frozen, replace the replica using the procedure below.
 - A panic, unexpected exit or cancelled stall restarts only the exited loop. Backoff starts at 1s, doubles, adds up to 20% jitter and caps at 60s. Each component permits five restarts in a rolling five-minute window, then waits at least five minutes. Shutdown interrupts retries. Logs omit panic values.
-- [12C](12c-service-instrumentation.md) will export telemetry and [12F](12f-alerts.md) will alert on it. See [.env.example](../../../.env.example) for current settings.
+- [12C](12c-service-instrumentation.md) exports telemetry when enabled and [12F](12f-alerts.md) will alert on it. See [.env.example](../../../.env.example) for current settings.
 
 ## Shutdown and scaling procedure
 

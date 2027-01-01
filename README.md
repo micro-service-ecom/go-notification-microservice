@@ -8,6 +8,8 @@ The Linux containers run the Go API behind the [reusable Envoy sidecar](docs/imp
 
 Follow [one POST from port 8001 to the Go handler and back](docs/request-walkthrough.md) to see which files run at startup, which functions run on each request and where to set breakpoints.
 
+[Stage 12C](docs/implementation/stages/12c-service-instrumentation.md#enabling-telemetry) adds optional OTLP metrics and traces plus filtered JSON stdout. Use the telemetry Compose overlay to join the host agent. The base stack runs independently.
+
 ## Configuration
 
 The [example environment](.env.example) describes each setting. Local runs load the process environment first, then the working directory's `.env`. Leave optional entries commented to use the [Go defaults](internal/config/). An empty optional tuning value also uses its default. Explicit zero and false values are validated as supplied. Quote values containing spaces or `#`. Required credentials have no fallback. An explicitly empty sender list denies every sender.
@@ -52,9 +54,13 @@ docker compose run --rm replay remove --key "$DIGEST" --reason "Investigation cl
 
 Start RabbitMQ alongside PostgreSQL with `docker compose up -d --wait postgres rabbitmq`. Set a broker URL or credentials even if the broker will start later. The HTTP API can continue accepting work while PostgreSQL has capacity during a broker outage.
 
+The publisher claims up to 50 due events at a time (`PUBLISH_BATCH`) and confirms them individually. After a successful nonempty batch it checks for more work immediately. Empty or failed claims and insufficient lease time trigger the usual `PUBLISH_INTERVAL` wait (default 1s). An explicit batch setting still takes precedence.
+
 **Use isolated development databases and brokers.** Development defaults to four workers simulating acceptance. With both provider flags false, the publisher runs and deliveries stay queued. Production uses this publisher-only mode. Never mix simulated and real consumers on the same queue.
 
 ### OneSignal and Mailtrap Sandbox
+
+To send a single email and inspect the provider metrics and traces, follow the [Mailtrap and Grafana walkthrough](docs/email-grafana.md).
 
 Review existing pending deliveries before switching modes. Real workers can send queued pushes to devices immediately. Previously accepted fake deliveries stay complete.
 

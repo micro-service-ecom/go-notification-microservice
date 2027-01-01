@@ -40,7 +40,7 @@ func (r Recovery) Scan(ctx context.Context, quiet bool) error {
 			return nil
 		}
 		if err := r.reconcile(ctx, e, false, quiet); err != nil {
-			slog.Warn("recovery skipped", "event", e.ID)
+			slog.WarnContext(ctx, "recovery skipped", "event", e.ID)
 			failures = err
 		}
 	}
@@ -73,6 +73,6 @@ func (r Recovery) Handle(ctx context.Context, body []byte, id string) error {
 			return err
 		}
 	}
-	slog.Warn("quarantining invalid dead letter")
+	slog.WarnContext(ctx, "quarantining invalid dead letter")
 	return r.Store.Quarantine(ctx, fmt.Sprintf("%x", sha256.Sum256(body)), "invalid_dead_letter")
 }

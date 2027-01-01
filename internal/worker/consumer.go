@@ -4,10 +4,14 @@ import (
 	"context"
 	"time"
 
+	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/trace"
+
 	"notification-service/internal/config"
 	"notification-service/internal/fault"
 	"notification-service/internal/health"
 	app "notification-service/internal/notification/application"
+	obs "notification-service/internal/observability"
 	"notification-service/internal/rabbitmq"
 )
 
@@ -25,6 +29,7 @@ func (l Loop) operation(name string, budget time.Duration) {
 	}
 	l.Progress.Observe("busy", name, budget)
 }
+
 func (l Loop) control() app.LoopControl {
 	return app.LoopControl{Drain: l.Intake.Done(), OnOperation: l.operation}
 }
@@ -32,6 +37,7 @@ func (l Loop) control() app.LoopControl {
 func Consume(ctx context.Context, j config.Jobs, d app.Deliverer) {
 	Loop{Intake: ctx, Heartbeat: j.Heartbeat}.Consume(ctx, j, d)
 }
+
 func (l Loop) Consume(ctx context.Context, j config.Jobs, d app.Deliverer) {
 	d.LoopControl = l.control()
 	l.consumeQueue(ctx, j, rabbitmq.Queue, d.Store.CanConsume, d.Handle)
@@ -49,7 +55,10 @@ func (l Loop) Recover(ctx context.Context, j config.Jobs, r app.Recovery) {
 		if l.Intake.Err() != nil {
 			return
 		}
-		if err := r.Scan(ctx, quiet); err != nil {
+		scan, finish := obs.Span(ctx, "recovery", trace.SpanKindInternal)
+		err := r.Scan(scan, quiet)
+		finish()
+		if err != nil {
 			l.Progress.Observe("degraded", "scan_failed", j.Recovery.Interval)
 		} else {
 			l.Progress.Observe("healthy", "scanned", j.Recovery.Interval)
@@ -60,6 +69,7 @@ func (l Loop) Recover(ctx context.Context, j config.Jobs, r app.Recovery) {
 func DeadLetters(ctx context.Context, j config.Jobs, r app.Recovery) {
 	Loop{Intake: ctx, Heartbeat: j.Heartbeat}.DeadLetters(ctx, j, r)
 }
+
 func (l Loop) DeadLetters(ctx context.Context, j config.Jobs, r app.Recovery) {
 	r.Delivery.LoopControl = l.control()
 	l.consumeQueue(ctx, j, rabbitmq.DeadQueue, r.Store.CanConsume, r.Handle)
@@ -111,18 +121,54 @@ func (l Loop) consumeSession(ctx context.Context, j config.Jobs, session *rabbit
 			if !ok || l.Intake.Err() != nil {
 				return
 			}
-			l.operation("received", 0)
-			fault.Point("received")
-			if l.Intake.Err() != nil || handle(ctx, m.Body, m.MessageId) != nil || ctx.Err() != nil {
+			if !l.resolve(ctx, j.Heartbeat, queue, m, handle) {
 				return
 			}
-			l.operation("ack", j.Heartbeat)
-			fault.Point("resolved")
-			if ctx.Err() != nil || m.Ack(false) != nil {
-				return
-			}
-			l.Progress.Observe("healthy", "acknowledged", l.Heartbeat)
 			*failures = 0
 		}
 	}
+}
+
+// Resolve one delivery. Failure closes the session and leaves the message
+// available for broker redelivery. A durable outcome must precede the ACK.
+func (l Loop) resolve(ctx context.Context, heartbeat time.Duration, queue string, m amqp.Delivery, handle handler) bool {
+	source := obs.Label("component", "worker")
+	if queue == rabbitmq.DeadQueue {
+		source = obs.Label("component", "dead-letter")
+	}
+	received := "received"
+	if m.Redelivered {
+		received = "redelivered"
+	}
+	obs.Add(ctx, "jobs", 1, source, obs.Outcome(received))
+	l.operation("received", 0)
+	fault.Point("received")
+	job, end := obs.Span(ctx, "consume", trace.SpanKindConsumer)
+	outcome := "unresolved"
+	defer func() { end(source, obs.Outcome(outcome)) }()
+	start := time.Now()
+	resolved := l.Intake.Err() == nil && handle(job, m.Body, m.MessageId) == nil && ctx.Err() == nil
+	if resolved {
+		outcome = "resolved"
+	}
+	obs.Add(job, "jobs", 1, source, obs.Outcome(outcome))
+	obs.Duration(job, "job_duration", time.Since(start), source, obs.Outcome(outcome))
+	if !resolved {
+		return false
+	}
+	l.operation("ack", heartbeat)
+	fault.Point("resolved")
+	if ctx.Err() != nil {
+		outcome = "cancelled"
+		return false
+	}
+	if m.Ack(false) != nil {
+		outcome = "failure"
+		obs.Add(job, "acks", 1, source, obs.Outcome(outcome))
+		return false
+	}
+	outcome = "success"
+	obs.Add(job, "acks", 1, source, obs.Outcome(outcome))
+	l.Progress.Observe("healthy", "acknowledged", l.Heartbeat)
+	return true
 }

@@ -23,7 +23,12 @@ func TestDatabaseIsolation(t *testing.T) {
 	}
 	t.Setenv("PGHOST", "127.0.0.1")
 	t.Setenv("PGPORT", addr[len("127.0.0.1:"):])
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+addr)
+	t.Setenv("OTEL_SDK_DISABLED", "false")
 	testkit.Clean()
+	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" || os.Getenv("OTEL_SDK_DISABLED") != "" {
+		t.Fatal("inherited telemetry configuration")
+	}
 	c := start(t)
 	t.Run("concurrent fixture must reject foreign ownership", func(t *testing.T) {
 		other := testkit.New(t)

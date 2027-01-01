@@ -118,4 +118,12 @@ func TestLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("drain=%v delivery_seconds_p50_p95_p99=%s", time.Since(drain), latency)
+	if r.monitor != nil {
+		var calls int
+		if err = r.db.QueryRow(t.Context(), "SELECT count(*) FROM notification.delivery_attempts").Scan(&calls); err != nil {
+			t.Fatal(err)
+		}
+		r.monitor.expect(t, fmt.Sprintf("load %d %d", count+1, calls), "reconciled")
+		t.Logf("telemetry matches %d receipts and %d provider calls including warmup", count+1, calls)
+	}
 }

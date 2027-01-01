@@ -17,7 +17,7 @@ Stages 09 and 10 support opt-in [OneSignal and Mailtrap Sandbox delivery](../../
 | [06 · RabbitMQ publisher](stages/06-publisher.md) | Transfer committed work to one queue and verify routing. |
 | [07 · Delivery worker and acknowledgements](stages/07-worker.md) | Recover interrupted work and skip completed channels. |
 | [07A · Resilience, load and failover](stages/07a-resilience.md) | Verify test isolation, crash recovery, broker outages and competing replicas. |
-| [07B · Publisher throughput](stages/13-release.md#todo-before-release--stage-07b-publisher-throughput) | TODO before release. Deferred while Stage 08 proceeds. |
+| [07B · Publisher throughput](stages/13-release.md#todo-before-release--stage-07b-publisher-throughput) | Default batch increased to 50 and polling updated. Revisit throughput at final verification. |
 | [08 · Persistent inbox and read state](stages/08-inbox.md) | Provide an owner-scoped, paginated inbox. |
 | [09 · OneSignal push notifications](stages/09-push.md) | Target one recipient and reuse the provider key. |
 | [10 · SMTP email](stages/10-email.md) | Submit one message and handle an uncertain reply. |

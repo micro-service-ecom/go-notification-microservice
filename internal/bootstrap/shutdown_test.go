@@ -38,7 +38,7 @@ func TestShutdownBudget(t *testing.T) {
 					if mode == "blocked_pool" {
 						<-release
 					}
-				})
+				}, nil)
 				want := map[string]time.Duration{"early": 2, "force": 37, "stuck": 40, "blocked_pool": 40}[mode] * time.Second
 				select {
 				case <-poolClosed:
@@ -57,7 +57,7 @@ func TestListenerFailureCleanup(t *testing.T) {
 	served := make(chan error, 1)
 	served <- errServe
 	order := ""
-	err := coordinate(t.Context(), testBudget, served, func() { order += "drain" }, func() { t.Error("unexpected delay") }, func() { t.Error("unexpected abort") }, func() { order += " wait" }, func() { order += " close" })
+	err := coordinate(t.Context(), testBudget, served, func() { order += "drain" }, func() { t.Error("unexpected delay") }, func() { t.Error("unexpected abort") }, func() { order += " wait" }, func() { order += " close" }, nil)
 	if !errors.Is(err, errServe) || order != "drain wait close" {
 		t.Fatal(order, err)
 	}

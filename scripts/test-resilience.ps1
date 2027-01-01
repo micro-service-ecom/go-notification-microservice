@@ -1,9 +1,11 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke','outage','crash','replicas','quorum','operations','load','all')]
+    [ValidateSet('smoke','outage','crash','replicas','quorum','operations','telemetry','load','all')]
     [string]$Profile = 'smoke',
     [ValidateSet('smoke','baseline','normal','high','stress','soak')]
     [string]$Workload = 'smoke',
+    [ValidateSet('off','on','offline')]
+    [string]$Telemetry = 'off',
     [ValidateRange(0,1800)][int]$Seconds = 0,
     [ValidateRange(0,1000)][int]$SustainableRate = 0
 )
@@ -15,12 +17,14 @@ $tests = @{
     replicas = 'ReplicaFailover'
     quorum = 'QuorumFailover'
     operations = 'GracefulReplicaReplacement|ComponentRestart'
+    telemetry = 'ServiceTelemetry'
     load = 'Load'
 }
 $pattern = if ($Profile -eq 'all') { $tests.Values -join '|' } else { $tests[$Profile] }
-$previous = @($env:TEST_LOAD_PROFILE,$env:TEST_LOAD_SECONDS,$env:TEST_SUSTAINABLE_RATE)
+$previous = @($env:TEST_LOAD_PROFILE,$env:TEST_LOAD_SECONDS,$env:TEST_SUSTAINABLE_RATE,$env:TEST_TELEMETRY)
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
+    $env:TEST_TELEMETRY = $Telemetry
     $env:TEST_LOAD_PROFILE = $Workload
     $env:TEST_LOAD_SECONDS = if ($Seconds) { "$Seconds" } else { $null }
     $env:TEST_SUSTAINABLE_RATE = "$SustainableRate"
@@ -40,6 +44,6 @@ try {
         if ($LASTEXITCODE) { throw "Resilience suite failed. See $report" }
     } finally { $writer.Dispose() }
 } finally {
-    $env:TEST_LOAD_PROFILE,$env:TEST_LOAD_SECONDS,$env:TEST_SUSTAINABLE_RATE = $previous
+    $env:TEST_LOAD_PROFILE,$env:TEST_LOAD_SECONDS,$env:TEST_SUSTAINABLE_RATE,$env:TEST_TELEMETRY = $previous
     Pop-Location
 }

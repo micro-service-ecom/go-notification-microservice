@@ -12,7 +12,7 @@ import (
 
 // coordinate owns the single shutdown clock. Waiting on a stuck worker or
 // checked-out database connection must not hold the process beyond its grace.
-func coordinate(signal context.Context, budget config.Shutdown, served <-chan error, drain, closeListener, abort, wait, closePool func()) error {
+func coordinate(signal context.Context, budget config.Shutdown, served <-chan error, drain, closeListener, abort, wait, closePool func(), flush func(context.Context, time.Duration)) error {
 	var result error
 	select {
 	case <-signal.Done():
@@ -39,6 +39,20 @@ func coordinate(signal context.Context, budget config.Shutdown, served <-chan er
 		timer := time.AfterFunc(time.Until(start.Add(budget.Propagation)), closeListener)
 		defer timer.Stop()
 	}
+	finish := func(err error) error {
+		if flush == nil || time.Until(deadline) <= 0 {
+			return err
+		}
+		cleanup, cancel := context.WithDeadline(context.Background(), deadline)
+		defer cancel()
+		flushed := make(chan struct{})
+		go func() { flush(cleanup, time.Since(start)); close(flushed) }()
+		select {
+		case <-flushed:
+		case <-cleanup.Done():
+		}
+		return err
+	}
 	done := make(chan error, 1)
 	go func() {
 		wait()
@@ -51,7 +65,7 @@ func coordinate(signal context.Context, budget config.Shutdown, served <-chan er
 	}()
 	select {
 	case err := <-done:
-		return err
+		return finish(err)
 	case <-cutoff.C:
 		abort()
 		closeListener()
@@ -62,7 +76,7 @@ func coordinate(signal context.Context, budget config.Shutdown, served <-chan er
 	}
 	select {
 	case err := <-done:
-		return errors.Join(context.DeadlineExceeded, err)
+		return finish(errors.Join(context.DeadlineExceeded, err))
 	case <-hard.C:
 		return context.DeadlineExceeded
 	}

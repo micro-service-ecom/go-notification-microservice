@@ -6,7 +6,7 @@ import (
 )
 
 func (e *env) publisher(j *Jobs) {
-	j.Batch = e.integer("PUBLISH_BATCH", 10, 1, 1000)
+	j.Batch = e.integer("PUBLISH_BATCH", 50, 1, 1000)
 	j.Interval = e.duration("PUBLISH_INTERVAL", time.Second)
 	j.Confirm = e.duration("PUBLISH_TIMEOUT", 5*time.Second)
 	j.Lease = e.duration("PUBLISH_LEASE", time.Minute)

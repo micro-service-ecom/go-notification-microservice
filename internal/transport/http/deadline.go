@@ -13,12 +13,14 @@ func Deadline(timeout time.Duration, next http.HandlerFunc) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		if ctx.Err() != nil {
+			markReason(w, "timeout")
 			fail(w, 503)
 			return
 		}
 		out := &deadlineWriter{ResponseWriter: w, ctx: ctx}
 		next(out, r.WithContext(ctx))
 		if !out.committed && ctx.Err() != nil {
+			markReason(w, "timeout")
 			fail(w, 503)
 		}
 	}

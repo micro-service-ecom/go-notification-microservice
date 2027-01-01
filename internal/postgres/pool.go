@@ -50,6 +50,7 @@ func NewPool(cfg config.Database) (*Pool, error) {
 		cfg.Rollback = config.DefaultRollbackTimeout
 	}
 	settings.ConnConfig.ConnectTimeout = cfg.Connect
+	settings.ConnConfig.Tracer = queryTracer{}
 	pool, err := pgxpool.NewWithConfig(context.Background(), settings)
 	if err != nil {
 		return nil, errors.New("cannot initialize PostgreSQL pool")

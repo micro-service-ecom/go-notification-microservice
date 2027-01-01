@@ -47,3 +47,18 @@ After the isolation check, run `./scripts/test-resilience.ps1 -Profile operation
 ### Walkthrough
 
 Run `node tests/notification-flow.mjs` with Node 22+ and Chrome or Edge to verify the offline walkthrough simulator. Set `CHROME_BIN` if the executable is outside the default locations. The [browser results](../test.md#interactive-flow-simulator) include simulated Stage 05 behavior. For the running Stage 05 code, follow the [request walkthrough](request-walkthrough.md).
+
+### Stage 12C instrumentation
+
+Run the unit suite and the database isolation decoy first. With the sibling monitoring project available, run the following from notification-service. The telemetry profile starts two independent API/Envoy pairs, a private agent, a Python HTTP probe, a gateway and stores. It uses disposable credentials, fake providers and verified per-run Docker resources.
+
+```powershell
+./scripts/test-resilience.ps1 -Profile telemetry
+foreach ($mode in 'off','offline','on') {
+    ./scripts/test-resilience.ps1 -Profile load -Workload smoke -Telemetry $mode
+    ./scripts/test-resilience.ps1 -Profile load -Workload baseline -Telemetry $mode
+}
+docker build -f tests/race.Dockerfile --build-arg "RUN_ID=$([guid]::NewGuid())" .
+```
+
+Run profiles serially. The offline mode enables export with no agent. Compare acceptance, replay, delivery, throughput, CPU, memory and drain times across modes. Scale up only with stable backlog and reconciled outcomes. For a 30-minute soak, pass `-Workload soak -SustainableRate N` with the measured stable rate. The fixture offers 80% of that rate. Keep high-capacity profiles on a dedicated runner.

@@ -136,6 +136,12 @@ func TestRecovery(t *testing.T) {
 		}
 		var key string
 		must(t, db.QueryRow(ctx, "SELECT dedup_key FROM notification.quarantine").Scan(&key))
+		for range 2 {
+			sample, err := pool.Snapshot(ctx)
+			if err != nil || sample.Replays != 1 || sample.Quarantine != 1 {
+				t.Fatal("audit or quarantine sample mismatch", sample, err)
+			}
+		}
 		must(t, replay.Run(ctx, []string{"inspect", "--key", key}, &out))
 		if replay.Run(ctx, []string{"remove", "--key", key, "--reason", "inspected", "--confirm"}, &out) == nil {
 			t.Fatal("removed unresolved record")

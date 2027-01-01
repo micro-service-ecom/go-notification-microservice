@@ -1,5 +1,50 @@
 # Notification Service test results
 
+## Stage 07B publisher polling · 2027-01-01
+
+- PASS. The [publisher tests](internal/worker/publisher_test.go) and [batch configuration tests](internal/config/jobs_test.go) passed 20 consecutive runs. The default is 50 events per claim and explicit overrides still apply. With a simulated clock, a full batch of 50 and a partial batch of one completed without a polling delay. Empty and failed claims each waited one second.
+- PASS. The publisher stopped claiming when the broker closed. With insufficient lease time after the first confirmation, the second event returned to pending and the publisher selected the normal poll delay. The [health tests](internal/worker/operations_test.go) verified recovery from a failed claim and idle reporting on an empty claim.
+- PASS. Uncached unit and architecture tests and `go vet -tags=integration,resilience ./...` passed.
+- PASS. The database isolation decoy completed in 21.931s. The remaining PostgreSQL and RabbitMQ integration suite passed in 227.600s, including `TestPublisherWorkers`.
+- PASS. A fresh isolation decoy passed in 11.328s. The [Linux race build](tests/race.Dockerfile) ran `go test -p 2 -race -count=1 ./...` with networking disabled. All 25 packages with tests passed without a race report.
+- PASS. Six isolated [resilience tests](tests/integration/postgres/resilience_test.go) passed in 506.439s with the new default batch of 50. The fixtures used fake providers, a 200ms idle poll interval and shortened leases. Race detection ran separately from the Docker integration scenarios.
+  - All 16 [crash scenarios](tests/integration/postgres/crash_test.go) recovered, including a mid-batch kill and database outages during publication and consumption. The provider ledger matched the expected retries. No duplicate retry events were found.
+  - All eight [replica replacements and four component restart checks](tests/integration/postgres/operations_test.go) passed. Seven normal exits took 2.305–2.376s. The deliberately stalled replica exited with the expected status 1 in 7.296s.
+  - Three API replicas handled two successive replica losses and rolling restarts. Twelve concurrent requests using the same key produced one receipt. The [three-node RabbitMQ test](tests/integration/postgres/quorum_test.go) verified follower loss, leader loss and recovery after losing quorum.
+  - After broker outages of 60s and 5s, the cumulative receipt count reached 279 and 303 respectively. Recovery took 36.070s and 16.880s from the start of each broker restart. No unresolved events, unfinished attempts or unexpected provider submissions remained.
+- Parallel publishing and throughput tests were deferred. The [12C load results](#load-measurements) below predate this change.
+
+## Stage 12C instrumentation · 2027-01-01
+
+Windows, Go 1.27.4, OpenTelemetry Go 1.48.0 and Docker Desktop with Linux containers. All application traffic used disposable fixtures and fake providers. See [how to reproduce](docs/testing.md#stage-12c-instrumentation).
+
+- PASS. Module verification, build, uncached unit and architecture tests, and `go vet -tags=integration,resilience ./...`. Twenty consecutive runs of the in-memory telemetry tests passed. The [worker test](internal/worker/telemetry_test.go) also passed 20 times with a stalled exporter and a full queue. A failed retry commit received no ACK. After a successful commit the worker scheduled the expected two-second delay and acknowledged once without waiting for export. Coverage includes a blocked sink, saturated span queue, redaction, units, HTTP deadlines, panic recovery, provider validation, SQL error classification and ACK ordering.
+- PASS. The Windows toolchain lacked cgo. The [Linux race build](tests/race.Dockerfile) passed with networking disabled during the tests. Compose validation used generated values and confirmed default export off, three API networks when enabled, and the 45s grace period.
+- PASS. The final isolation decoy passed in 11.277s. The remaining isolated PostgreSQL and RabbitMQ integration suite passed in 194.004s. The telemetry fixture verified commit, replay, conflict, future retry exclusion, expired leases and failed sample handling.
+- PASS. All ten resilience tests passed together in 1,282.003s. These covered 16 crash boundaries, storage and queue capacity, two-replica telemetry, rolling replacement, component restart, quorum and replica failover, broker outages and the Envoy smoke profile. Seven normal exits took 2.317–5.947s. The deliberately stalled process exited with status 1 in 7.321s using the short test budget.
+- PASS. The two-replica test verified Go and Python OTLP traffic, JSON log ingestion, distinct process series, Loki-to-Tempo trace IDs and matching database spans through Grafana's API. The 216.54s rerun verified four successful ACKs, two process gauges for one shared quarantine row, processing during an agent outage and a fresh correlated log and trace after recovery. The first fixture attempts exposed a network ID versus name mismatch and missing Windows plugin discovery variables. Both were corrected.
+- PASS. The final link check verified 27 local references and anchors across the 12C stage, test instructions, agent runbook and the two 12C reports.
+
+### Load measurements
+
+Five requests/s for 30s passed in all three modes. The isolated monitoring stack initially timed out while other Docker work was running. Its separate rerun passed. The first 10/s enabled run failed with 11 transport errors, 16 overloads and 59 dropped iterations. The observed receipt count differed from client successes. This run cannot establish end-to-end reconciliation. Host contention varied, so the latency differences do not isolate SDK overhead.
+
+Each row shows a successful run. The 5/s runs lasted 30s and 10/s runs lasted 120s. HTTP and delivery latencies are p50 / p95 / p99. The CPU column is the mean of application container samples. Memory and unresolved event counts are sampled peaks. The first two smoke profiles overlapped other Docker work. The three baseline reruns ran serially. None of these seven successful runs reported transport errors, ID mismatches, overloads or dropped iterations.
+
+| Target | Export mode | New | Replays | HTTP ms | Delivery s | CPU | MiB | Backlog | Drain |
+| --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 5/s | Disabled | 151 | 4 | 60.18 / 2677.57 / 3738.30 | 3.91 / 6.03 / 6.34 | 7.7% | 12.67 | 24 | 1.04s |
+| 5/s | Agent absent | 151 | 4 | 20.66 / 78.03 / 623.15 | 0.75 / 1.75 / 2.34 | 8.7% | 13.55 | 5 | 26ms |
+| 5/s | Connected | 150 | 3 | 17.45 / 32.68 / 73.96 | 0.71 / 1.16 / 1.35 | 11.3% | 15.64 | 5 | 33ms |
+| 10/s | Disabled | 1201 | 25 | 18.45 / 46.84 / 242.62 | 11.88 / 17.89 / 18.70 | 13.1% | 12.89 | 149 | 15.46s |
+| 10/s | Agent absent | 1200 | 24 | 17.67 / 27.24 / 38.80 | 7.06 / 12.41 / 13.06 | 18.8% | 15.01 | 109 | 7.36s |
+| 10/s | Connected | 1201 | 25 | 14.25 / 122.33 / 188.28 | 13.19 / 33.62 / 34.96 | 17.2% | 20.64 | 229 | 29.60s |
+| 4/s soak | Connected | 7201 | 145 | 11.08 / 24.53 / 117.93 | 0.65 / 1.11 / 2.06 | 8.8% | 19.36 | 14 | 67ms |
+
+The connected 10/s rerun matched 1,202 receipts and 1,684 provider calls including warmup. Backlog increased at 10/s with export both enabled and disabled. The 50/s, 200/s and 1,000/s profiles were gated on a stable backlog. The publisher used in these runs handled at most one batch of ten per polling cycle, which included a one-second wait plus confirmation and persistence time. These results do not certify production capacity.
+
+**30-minute soak passed.** With the agent connected, `-Profile load -Telemetry on -Workload soak -SustainableRate 5` offered 4/s, using the successful 5/s smoke as a conservative reference. The test sent 7,346 requests. Telemetry matched 7,202 receipts and 10,084 fake provider calls including warmup. There were no unexpected submissions in the provider ledger, no ID mismatches, no HTTP overloads, no dropped iterations and no unresolved obligations after drain. The 346 resource samples averaged 2.43 unresolved events. Grafana returned live request logs and span export counts. The service reported zero failed span exports and zero stdout queue drops. This count does not prove that every span arrived at the backend.
+
 ## Stage 12B release checklist · 2027-01-01
 
 - PASS. The uncached unit suite passed with `go test -p 1 -count=1 ./...`. The database isolation check passed in 14.139 s. The remaining PostgreSQL and RabbitMQ integration suite passed in 180.406 s with `-skip '^TestDatabaseIsolation$'`.

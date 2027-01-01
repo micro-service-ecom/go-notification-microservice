@@ -9,11 +9,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"notification-service/internal/config"
 	"regexp"
 	"strconv"
 	"time"
 
+	"notification-service/internal/config"
+	"notification-service/internal/delivery"
 	app "notification-service/internal/notification/application"
 	"notification-service/internal/notification/domain"
 )
@@ -36,7 +37,7 @@ func New(appID, key string, options config.PushOptions) *Client {
 	}}
 }
 
-func (c *Client) Send(ctx context.Context, r app.SendRequest) domain.Result {
+func (c *Client) Send(ctx context.Context, r app.SendRequest) (outcome domain.Result) {
 	// Reserve one day for clock skew and in-flight requests before key expiration.
 	if r.FirstAttempt.IsZero() || time.Since(r.FirstAttempt) >= c.options.Window {
 		return domain.Result{Outcome: domain.Uncertain, Code: "push_key_expired", Hold: true}
@@ -59,7 +60,9 @@ func (c *Client) Send(ctx context.Context, r app.SendRequest) domain.Result {
 	req.GetBody = nil
 	req.Header.Set("Authorization", "Key "+c.key)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
+	ctx, finish := delivery.ObserveCall(ctx, "push")
+	defer func() { finish(outcome) }()
+	resp, err := c.http.Do(req.WithContext(ctx))
 	if err != nil {
 		var cert *tls.CertificateVerificationError
 		if errors.As(err, &cert) {

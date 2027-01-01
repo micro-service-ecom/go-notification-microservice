@@ -32,3 +32,17 @@ func TestJobSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestPublisherBatchDefaultAndOverride(t *testing.T) {
+	runtimeFixture(t)
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"", 50}, {"10", 10}, {"1000", 1000}} {
+		t.Setenv("PUBLISH_BATCH", tc.value)
+		cfg, err := LoadRuntime()
+		if err != nil || cfg.Jobs.Batch != tc.want || cfg.Jobs.Interval != time.Second {
+			t.Fatalf("PUBLISH_BATCH=%q: batch=%d interval=%s err=%v", tc.value, cfg.Jobs.Batch, cfg.Jobs.Interval, err)
+		}
+	}
+}

@@ -1,0 +1,21 @@
+# Optional overlay. The workload shares only the agent's private ingress network.
+services:
+  notification-service:
+    networks: [workloads]
+    environment:
+      OTEL_SDK_DISABLED: "false"
+      OTEL_SERVICE_NAME: notification-service
+      OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-pmf.role=combined}
+      OTEL_EXPORTER_OTLP_ENDPOINT: https://otel-agent:4317
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_EXPORTER_OTLP_CERTIFICATE: /otel/ca.pem
+      OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE: /otel/cert.pem
+      OTEL_EXPORTER_OTLP_CLIENT_KEY: /otel/cert-key.pem
+      OTEL_TRACES_SAMPLER: parentbased_traceidratio
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1}
+    volumes:
+      - {type: bind, source: "${OTEL_TLS_DIR:?Set private workload TLS directory}", target: /otel, read_only: true, bind: {create_host_path: false}}
+networks:
+  workloads:
+    external: true
+    name: ${WORKLOAD_NETWORK:?Set private agent network}

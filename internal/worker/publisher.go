@@ -4,11 +4,16 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"time"
+
+	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/trace"
+
 	"notification-service/internal/config"
 	"notification-service/internal/fault"
 	app "notification-service/internal/notification/application"
+	obs "notification-service/internal/observability"
 	"notification-service/internal/rabbitmq"
-	"time"
 )
 
 func wait(ctx context.Context, d time.Duration) bool {
@@ -19,9 +24,11 @@ func wait(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
+
 func Publish(ctx context.Context, j config.Jobs, store app.Outbox, margin time.Duration) {
 	Loop{Intake: ctx, DBTimeout: margin}.Publish(ctx, j, store)
 }
+
 func (l Loop) Publish(ctx context.Context, j config.Jobs, store app.Outbox) {
 	l.Progress.Observe("starting", "initial_delay", j.Interval)
 	wait(l.Intake, rand.N(j.Interval))
@@ -38,18 +45,40 @@ func (l Loop) Publish(ctx context.Context, j config.Jobs, store app.Outbox) {
 		}
 	}
 }
+
 func (l Loop) publishSession(ctx context.Context, j config.Jobs, store app.Outbox, s *rabbitmq.Session, failures *int) {
 	stop := s.InterruptOnCancel(ctx)
 	defer stop()
 	defer s.Close()
 	l.Progress.Observe("healthy", "connected", j.Interval)
+	l.pollOutbox(ctx, j, store, s, s.Closed(), failures)
+}
+
+type publishAction uint8
+
+const (
+	reconnectPublisher publishAction = iota
+	waitForPoll
+	pollImmediately
+)
+
+func (l Loop) pollOutbox(ctx context.Context, j config.Jobs, store app.Outbox, s app.Publisher, closed <-chan *amqp.Error, failures *int) {
 	for l.Intake.Err() == nil {
-		if !l.publishBatch(ctx, j, store, s) {
+		select {
+		case <-closed:
+			return
+		default:
+		}
+		action := l.publishBatch(ctx, j, store, s)
+		if action == reconnectPublisher {
 			return
 		}
 		*failures = 0
+		if action == pollImmediately {
+			continue
+		}
 		select {
-		case <-s.Closed():
+		case <-closed:
 			return
 		case <-l.Intake.Done():
 			return
@@ -57,19 +86,30 @@ func (l Loop) publishSession(ctx context.Context, j config.Jobs, store app.Outbo
 		}
 	}
 }
-func (l Loop) publishBatch(ctx context.Context, j config.Jobs, store app.Outbox, s app.Publisher) bool {
+
+func (l Loop) publishBatch(ctx context.Context, j config.Jobs, store app.Outbox, s app.Publisher) publishAction {
 	margin := l.DBTimeout
 	l.operation("claim_events", margin)
 	deadline := time.Now().Add(j.Lease - margin)
+	startClaim := time.Now()
 	batch, err := store.ClaimEvents(ctx, j.Batch, j.Lease)
+	claim := "success"
+	if err != nil {
+		claim = "failure"
+	} else if len(batch) == 0 {
+		claim = "empty"
+	}
+	obs.Duration(ctx, "claim_duration", time.Since(startClaim), obs.Outcome(claim))
+	obs.Add(ctx, "claims", 1, obs.Outcome(claim))
 	if err != nil {
 		l.Progress.Observe("degraded", "outbox_claim_failed", j.Interval)
-		return true
+		return waitForPoll
 	}
 	if len(batch) > 0 {
 		fault.Point("claimed")
 	}
 	healthy := true
+	completed := len(batch) > 0
 	saveDeadline := deadline.Add(margin)
 	draining := false
 	for _, c := range batch {
@@ -89,14 +129,26 @@ func (l Loop) publishBatch(ctx context.Context, j config.Jobs, store app.Outbox,
 			err = store.BeginPublish(begin, c)
 			done()
 			if err != nil {
-				return false
+				return reconnectPublisher
 			}
 			c.Attempt++
 			l.operation("confirm", j.Confirm)
 			start := time.Now()
 			send, cancel := context.WithTimeout(ctx, j.Confirm)
 			fault.Point("before_send")
+			send, end := obs.Span(send, "publish", trace.SpanKindProducer)
 			reason = s.Publish(send, c.Event)
+			result := reason
+			switch result {
+			case "":
+				result = "confirmed"
+			case "timeout", "closed", "nack", "unroutable", "unexpected_return", "unexpected_confirm", "encoding", "publish_failed":
+			default:
+				result = "failure"
+			}
+			obs.Add(send, "publications", 1, obs.Outcome(result))
+			obs.Duration(send, "publish_confirm", time.Since(start), obs.Outcome(result))
+			end(obs.Outcome(result))
 			if reason == "" {
 				fault.Point("confirmed")
 			}
@@ -107,10 +159,13 @@ func (l Loop) publishBatch(ctx context.Context, j config.Jobs, store app.Outbox,
 				if j.PublishPolicy.Attempts > 0 && c.Attempt >= j.PublishPolicy.Attempts {
 					reason = "attempts_exhausted"
 				}
-				slog.Error("publication failed", "reason", reason, "event", c.ID)
+				slog.ErrorContext(send, "publication failed", "reason", reason, "event", c.ID)
 			} else {
-				slog.Debug("publication confirmed", "latency", time.Since(start))
+				slog.DebugContext(send, "publication confirmed", "latency", time.Since(start))
 			}
+		}
+		if reason == "unstarted" {
+			completed = false
 		}
 		if reason == "attempts_exhausted" {
 			slog.Error("publication held", "event", c.ID)
@@ -125,7 +180,18 @@ func (l Loop) publishBatch(ctx context.Context, j config.Jobs, store app.Outbox,
 			}
 		}
 		save, cancel := context.WithDeadline(ctx, saveDeadline)
+		started := time.Now()
 		err = store.FinishPublish(save, c, reason, delay)
+		write := "success"
+		if err != nil {
+			write = "failure"
+		} else if reason == "attempts_exhausted" {
+			write = "held"
+		} else if reason != "" {
+			write = "pending"
+		}
+		obs.Add(save, "publication_writes", 1, obs.Outcome(write))
+		obs.Duration(save, "publication_write", time.Since(started), obs.Outcome(write))
 		if err == nil && reason == "" {
 			l.Progress.Observe("healthy", "published", j.Interval)
 			fault.Point("published")
@@ -136,11 +202,16 @@ func (l Loop) publishBatch(ctx context.Context, j config.Jobs, store app.Outbox,
 		cancel()
 		if err != nil {
 			slog.Warn("publication result unavailable")
-			return false
+			return reconnectPublisher
 		}
 	}
-	if healthy {
-		l.Progress.Observe("idle", "poll_wait", j.Interval)
+	if !healthy {
+		return reconnectPublisher
 	}
-	return healthy
+	// Even a partial batch can have new arrivals while confirms are in flight.
+	if completed {
+		return pollImmediately
+	}
+	l.Progress.Observe("idle", "poll_wait", j.Interval)
+	return waitForPoll
 }

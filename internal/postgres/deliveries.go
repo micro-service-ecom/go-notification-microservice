@@ -3,20 +3,26 @@ package postgres
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
 	"notification-service/internal/fault"
 	app "notification-service/internal/notification/application"
 	"notification-service/internal/notification/domain"
-	"time"
+	obs "notification-service/internal/observability"
 )
 
 func (a *Acceptance) Quarantine(ctx context.Context, key, reason string) error {
 	ctx, cancel := context.WithTimeout(ctx, a.pool.timeout)
 	defer cancel()
 	fault.Point("quarantine")
-	_, err := a.pool.pool.Exec(ctx, `INSERT INTO notification.quarantine(dedup_key,reason,evidence)
+	tag, err := a.pool.pool.Exec(ctx, `INSERT INTO notification.quarantine(dedup_key,reason,evidence)
 VALUES ($1,$2,jsonb_build_object('sha256',$1::text)) ON CONFLICT DO NOTHING`, key, reason)
+	if err == nil && tag.RowsAffected() == 1 {
+		obs.Add(ctx, "recoveries", 1, obs.Outcome("quarantined"))
+	}
 	return err
 }
 
@@ -53,6 +59,7 @@ func (a *Acceptance) next(ctx context.Context, e app.Event, lease, pushInterval,
 	defer cancel()
 	var job *app.Attempt
 	var deferred bool
+	var deferredChannel, deferredStatus string
 	err := pgx.BeginFunc(ctx, a.pool.pool, func(tx pgx.Tx) error {
 		var resolved, reserved bool
 		err := tx.QueryRow(ctx, `SELECT resolved_at IS NOT NULL, delivery_id IS NOT NULL AND origin_attempt_no IS NULL
@@ -91,10 +98,14 @@ func (a *Acceptance) next(ctx context.Context, e app.Event, lease, pushInterval,
 			return app.ErrBusy
 		}
 		x.Notification = e.Notification
+		x.AcceptedAt = accepted
+		deferredChannel = x.Channel
+		deferredStatus = "deferred"
 		x.Deadline = a.Replay.Deadline(x.Channel, accepted, x.FirstAttempt)
 		if !x.Interrupted && (x.Number > 0 || x.ReplayLimit > 0) && !x.Deadline.IsZero() && !now.Before(x.Deadline) {
 			deferred = true
-			slog.Warn("replay expired", "delivery", x.ID)
+			deferredStatus = "held"
+			slog.WarnContext(ctx, "replay expired", "delivery", x.ID)
 			_, err = tx.Exec(ctx, `UPDATE notification.deliveries SET status='held',last_error_code='replay_expired',next_attempt_at=NULL,updated_at=now() WHERE id=$1`, x.ID)
 			return err
 		}
@@ -130,14 +141,23 @@ func (a *Acceptance) next(ctx context.Context, e app.Event, lease, pushInterval,
 		return nil
 	})
 	if err == nil && deferred {
+		obs.Add(ctx, "channel_transitions", 1, obs.Label("channel", deferredChannel), obs.Outcome(deferredStatus))
 		return nil, app.ErrDeferred
+	}
+	if err == nil && job != nil {
+		outcome := "reserved"
+		if job.Interrupted {
+			outcome = "interrupted"
+		}
+		obs.Add(ctx, "delivery_claims", 1, obs.Label("channel", job.Channel), obs.Outcome(outcome))
 	}
 	return job, err
 }
+
 func (a *Acceptance) Complete(ctx context.Context, x app.Attempt, r domain.Result, status string, delay time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, a.pool.timeout)
 	defer cancel()
-	return pgx.BeginFunc(ctx, a.pool.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, a.pool.pool, func(tx pgx.Tx) error {
 		var event string
 		err := tx.QueryRow(ctx, `SELECT current_event_id::text FROM notification.deliveries
 WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND attempt_count=$3 FOR UPDATE`, x.ID, x.Token, x.Number).Scan(&event)
@@ -168,7 +188,7 @@ WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND attempt_cou
 			if expired {
 				status = "held"
 				r.Code = "replay_expired"
-				slog.Warn("retry would exceed replay age", "delivery", x.ID)
+				slog.WarnContext(ctx, "retry would exceed replay age", "delivery", x.ID)
 			}
 		}
 		if status == "retry_wait" {
@@ -189,6 +209,14 @@ WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND attempt_cou
 		}
 		return nil
 	})
+	if err == nil {
+		channel, outcome := obs.Label("channel", x.Channel), obs.Outcome(status)
+		obs.Add(ctx, "channel_transitions", 1, channel, outcome)
+		if status != "retry_wait" && !x.AcceptedAt.IsZero() {
+			obs.Duration(ctx, "delivery_duration", time.Since(x.AcceptedAt), channel, outcome)
+		}
+	}
+	return err
 }
 
 // Keep draining existing work even when the acceptance storage budget is full.

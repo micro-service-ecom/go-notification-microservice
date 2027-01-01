@@ -28,7 +28,7 @@ go test -count=1 -timeout=20m -tags=integration -skip '^TestDatabaseIsolation$' 
 
 Run the [replica and crash profiles](07a-resilience.md#profiles) separately on an isolated runner. Client-selected endpoints alone cannot verify automatic traffic removal.
 
-**Publisher checkpoint.** After 12D, use [Stage 07B](13-release.md#todo-before-release--stage-07b-publisher-throughput) to measure polling, confirms and database writes before increasing sustained load. The [recorded 10/s runs](../../../test.md) left 402 and 165 unresolved events near completion under different host conditions. Reproduce the baseline on a dedicated runner. Compare combined processes with separate roles if introduced. Preserve lease checks, routed confirms and ACK ordering.
+**Publisher checkpoint.** At final verification, use [Stage 07B](13-release.md#todo-before-release--stage-07b-publisher-throughput) to measure polling, confirms and database writes before increasing sustained load. The [recorded 10/s runs](../../../test.md) left 402 and 165 unresolved events near completion under different host conditions. Reproduce the baseline on a dedicated runner. Compare combined processes with separate roles if introduced. Preserve lease checks, routed confirms and ACK ordering.
 
 ## Verification matrix
 
@@ -49,6 +49,8 @@ Run the [replica and crash profiles](07a-resilience.md#profiles) separately on a
 | Alert lifecycle | Trigger a sustained failure, idle periods and recovery. Interrupt monitoring itself. | Correct owner, grouping, runbook and resolution in a fake receiver. The independent monitoring check detects total loss. |
 
 ## Capacity and trace completeness
+
+The [12C measurements](../../../test.md#load-measurements) cover disconnected, disabled and connected export on one Docker Desktop VM. The previous publisher accumulated pending work at 10/s in all three modes with batches of ten and a delay after each batch. The connected 4/s soak passed for 30 minutes. Recheck sustained capacity on a dedicated runner before raising traffic. The per-request HTTP timings varied between runs, so these samples do not establish a production overhead budget.
 
 1. Compare the same [load profiles](../../../tests/load/tests.md) with telemetry off, metrics only, metrics plus logs, full local tracing and the proposed production sampling rate. Hold workload, concurrency and provider pacing constant. Include bursts, slow providers, idle time, telemetry outages and recovery.
 2. Count unique test ingress attempts independently of exported traces. Compare expected root IDs with observed IDs after a bounded export delay. Check expected child spans and links, including retries. Record missing, duplicate, delayed and orphaned spans. Separate rejected requests and probes from business requests.
