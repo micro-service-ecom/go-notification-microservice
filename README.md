@@ -1,5 +1,15 @@
 # Notification service
 
+## Quick commands
+
+**Generate a service JWT** for `okr-service` from the `notification-service` directory after [local setup](#run-locally). The token is valid for 15 minutes.
+
+```powershell
+docker compose run --rm devtoken service okr-service
+```
+
+## Overview
+
 The [technical design](docs/technical-design.md) describes the current API, data model, delivery guarantees and production limits.
 
 See the [13-stage implementation plan](docs/implementation/README.md) for the proposed design, feature breakdown and review checklists.
