@@ -1,5 +1,10 @@
 # Notification Service test results
 
+## Stage 12B release checklist · 2027-01-01
+
+- PASS. The uncached unit suite passed with `go test -p 1 -count=1 ./...`. The database isolation check passed in 14.139 s. The remaining PostgreSQL and RabbitMQ integration suite passed in 180.406 s with `-skip '^TestDatabaseIsolation$'`.
+- PASS. Verified the four links for the [Stage 12B release checklist](docs/implementation/stages/13-release.md#todo-before-release--stage-12b-host-monitoring). The monitoring simulation used synthetic APIs on a single Linux VM. Independent servers, production access controls, certificate rotation, service load and database storage remain open release checks.
+
 ## Stage 12 verification rerun · 2026-12-30
 
 All checks interrupted on December 29 have now passed. The previously successful resilience cases were retained from that run.

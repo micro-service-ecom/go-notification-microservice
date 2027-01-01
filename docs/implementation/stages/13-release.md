@@ -61,6 +61,15 @@ Estimate `drain time in seconds = remaining sends / (sustainable sends per secon
 - [ ] Send a new push from Postman with the same recipient and a fresh `Idempotency-Key`. Confirm the device displays the generic preview and tapping it opens the correct inbox item.
 - [ ] Unlink the device on logout. Sign in as a different user and verify a new push to the previous user does not reach that device.
 
+## TODO before release — Stage 12B host monitoring
+
+The [12B checks](12b-server-collector.md#rollout-and-acceptance-checks) used synthetic APIs on two Docker networks sharing one Linux VM. Run these checks on independent, isolated servers with the intended deployment configuration. Attach redacted results to the [12G release evidence](12g-operations-verification.md#release-evidence).
+
+- [ ] Verify production ingress and firewall rules from outside the private network. Only approved workloads can send to their local agent and only enrolled agents can reach the gateway. Rotate certificates on both hops, reject retired credentials and rehearse rollback.
+- [ ] After [12C](12c-service-instrumentation.md), run the notification service at the agreed peak load with telemetry off, enabled, disconnected and recovering. Compare latency, errors, backlog, CPU, memory, queue saturation and telemetry loss. Reconcile accepted notifications and confirm readiness and delivery continue during monitoring outages.
+- [ ] Lose an application host, restore capacity and verify Envoy pairing, endpoint discovery, fresh process IDs and continuous history for surviving hosts. Confirm shared RabbitMQ and PostgreSQL metrics still have one owner.
+- [ ] Compare database free space with the actual PostgreSQL volume or managed storage signal. Verify that low space and missing samples are distinguishable in Grafana.
+
 ## TODO before release — External gateway recovery
 
 - [ ] Use the actual gateway in an isolated environment. Interrupt database access before the first gateway write and again after its outbox row commits. Verify the caller retries the first request and the gateway resumes the committed request after restart.
@@ -89,6 +98,7 @@ Estimate `drain time in seconds = remaining sends / (sustainable sends per secon
 
 - [ ] **Sustained-load testing.** Complete [Stage 07B](#todo-before-release--stage-07b-publisher-throughput) on a dedicated host. Demonstrate stable backlog at the agreed rate and run the 30-minute soak at 80% of measured sustainable throughput. Link latency, backlog and delivery reconciliation results.
 - [ ] **Real-device push testing.** Complete [Stage 09](#todo-before-release--stage-09-onesignal-push-verification) on a subscribed device. Record receipt, generic preview, correct inbox navigation and account isolation after logout. A successful API response alone cannot close this check.
+- [ ] Link [Stage 12B host monitoring](#todo-before-release--stage-12b-host-monitoring) evidence for access, certificate rotation, load, host loss and database storage.
 - [ ] Link [external gateway recovery](#todo-before-release--external-gateway-recovery) results showing retry ownership, receipt identity and replay expiry.
 - [ ] Link [live SMTP delivery](#todo-before-release--live-smtp-delivery) evidence from the relay and recipient mailbox.
 - [ ] Link the [production-scale recovery](#todo-before-release--production-scale-recovery) report showing recovery within agreed limits and delivery reconciliation.
